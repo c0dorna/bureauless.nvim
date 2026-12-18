@@ -22,6 +22,7 @@ local ns_prefix = api.nvim_create_namespace('neo-claude.prefix')
 
 local PREFIX_COLS = 2
 local SETTLE_MS = 250
+local KEY_LEFT = input.KEY.left
 -- Flags that already pick which conversation Claude opens.
 local SESSION_FLAGS = { ['--resume'] = true, ['-r'] = true, ['--continue'] = true, ['-c'] = true,
   ['--session-id'] = true, ['--from-pr'] = true, ['--teleport'] = true }
@@ -209,7 +210,13 @@ local function strip(line)
 end
 
 function Session:read_back(reg, rows, crow, ccol)
-  if #self.queue > 0 or self.dirty_edit or uv.now() - self.last_send < SETTLE_MS then return end
+  if #self.queue > 0 or self.dirty_edit then return end
+  local wait = SETTLE_MS - (uv.now() - self.last_send)
+  if wait > 0 then
+    -- Claude may not draw again after this frame: look once more when it has settled.
+    vim.defer_fn(function() if not self.destroyed then self:schedule_flush() end end, wait + 10)
+    return
+  end
   local stripped = {}
   for r = reg.first, reg.last do stripped[#stripped + 1] = strip(rows[r + 1]) end
   local text, guessed
@@ -335,6 +342,19 @@ function Session:flush()
   self.rendering = false
 end
 
+--- Whether Claude's own prompt is empty right now, read from its screen.
+function Session:claude_prompt_empty()
+  local vt, texts = self.vt, {}
+  for r = 0, vt.rows - 1 do texts[r + 1] = vt:row(r).text end
+  local reg = input.find_region(texts, (vt:cursor()), vt.cols)
+  if not reg then return false end
+  if reg.first == reg.last and vt:cell_dim(reg.first, PREFIX_COLS) then return true end
+  for r = reg.first, reg.last do
+    if vim.fn.strcharpart(texts[r + 1], PREFIX_COLS):find('%S') then return false end
+  end
+  return true
+end
+
 -- Prompt box editing ---------------------------------------------------------------
 
 function Session:cursor_in_region(win)
@@ -400,6 +420,14 @@ function Session:send(bytes, alone)
       return vim.defer_fn(step, wait)
     end
     table.remove(self.queue, 1)
+    -- Left on an empty prompt opens Claude's agents view and sends this session to
+    -- the background. It is never meant here; it only happens when the buffer's copy
+    -- of the prompt is stale, so drop it once Claude has settled on an empty prompt.
+    if item[1]:find(KEY_LEFT, 1, true) and uv.now() - self.last_send > 100 and self.region
+        and self:claude_prompt_empty() then
+      item[1] = item[1]:gsub('\27%[D', '')
+      if item[1] == '' then return vim.defer_fn(step, 2) end
+    end
     vim.fn.chansend(self.chan, item[1])
     self.last_send = uv.now()
     vim.defer_fn(step, 2)
