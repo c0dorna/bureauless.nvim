@@ -652,6 +652,7 @@ function Session:enter_insert(key)
     self:goto_claude_cursor(win, rows, crow, ccol)
     return api.nvim_feedkeys('i', 'ni', false)
   end
+  if not self.region then return end -- still neither: nothing to type into
   if not self:cursor_in_region() then
     local lines, row, col = self:goto_lkl(win)
     if key == 'i' and col >= #lines[row + 1] and col > 0 then key = 'a' end
