@@ -72,7 +72,7 @@ function M.check()
   end
   for _, sym in ipairs({ 'vterm_new', 'vterm_screen_get_cell', 'vterm_state_set_penattr', 'schar_get' }) do
     if not pcall(function() return C[sym] end) then
-      return ('symbol %s not exported by this nvim binary'):format(sym)
+      return ('symbol %s not exported by this nvim binary (libvterm builds, 0.12 and 0.13, are supported)'):format(sym)
     end
   end
   if ffi.sizeof('VTermScreenCell') ~= 24 then
