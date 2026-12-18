@@ -1,0 +1,39 @@
+name: claude-code compatibility
+
+# Runs the integration suite against the latest Claude Code and Neovim releases, so
+# a breaking change upstream shows up in the badge before users hit it.
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+jobs:
+  compat:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        nvim: [stable, nightly]
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      NEO_CLAUDE_LIVE: ${{ vars.NEO_CLAUDE_LIVE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: ${{ matrix.nvim }}
+      - name: Install Claude Code
+        run: curl -fsSL https://claude.ai/install.sh | bash && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Skip first-run prompts
+        run: |
+          key_tail="${ANTHROPIC_API_KEY: -20}"
+          cat > "$HOME/.claude.json" <<EOF
+          {
+            "hasCompletedOnboarding": true,
+            "customApiKeyResponses": { "approved": ["$key_tail"], "rejected": [] },
+            "projects": { "$GITHUB_WORKSPACE": { "hasTrustDialogAccepted": true } }
+          }
+          EOF
+      - run: claude --version
+      - run: nvim --headless --clean -l tests/run.lua unit integration
