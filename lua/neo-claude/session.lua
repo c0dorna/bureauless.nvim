@@ -15,12 +15,16 @@ local keys = require('neo-claude.keys')
 local highlight = require('neo-claude.highlight')
 
 local api, uv = vim.api, vim.uv
+local bit = require('bit')
 local ns_hl = api.nvim_create_namespace('neo-claude.hl')
 local ns_link = api.nvim_create_namespace('neo-claude.link')
 local ns_prefix = api.nvim_create_namespace('neo-claude.prefix')
 
 local PREFIX_COLS = 2
 local SETTLE_MS = 250
+-- Flags that already pick which conversation Claude opens.
+local SESSION_FLAGS = { ['--resume'] = true, ['-r'] = true, ['--continue'] = true, ['-c'] = true,
+  ['--session-id'] = true, ['--from-pr'] = true, ['--teleport'] = true }
 
 local Session = {}
 Session.__index = Session
@@ -28,6 +32,12 @@ Session.__index = Session
 local M = { by_buf = {} }
 
 local function termcodes(s) return api.nvim_replace_termcodes(s, true, false, true) end
+
+local function uuid()
+  local b = { uv.random(16):byte(1, 16) }
+  b[7], b[9] = bit.bor(bit.band(b[7], 0x0f), 0x40), bit.bor(bit.band(b[9], 0x3f), 0x80)
+  return ('%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x'):format(unpack(b))
+end
 
 -- Session lifecycle ---------------------------------------------------------------
 
@@ -38,10 +48,16 @@ function M.open(args)
     return
   end
   local opts = config.options
+  args = vim.deepcopy(args or {})
   local self = setmetatable({
     opts = opts, hist_n = 0, live = {}, pending_sb = {}, queue = {}, last_send = 0,
-    shadow = '', claude_cur = 0, lkl = 0, guessed = false, dirty_edit = false,
+    shadow = '', claude_cur = 0, lkl = 0, guessed = false, dirty_edit = false, args = args,
   }, Session)
+  -- A known session id lets :NeoClaudeReload reopen the same conversation.
+  if not vim.iter(args):any(function(a) return SESSION_FLAGS[a:match('^[^=]*')] end) then
+    self.session_id = uuid()
+    args = vim.list_extend({ '--session-id', self.session_id }, args)
+  end
 
   self.buf = api.nvim_create_buf(true, true)
   M.by_buf[self.buf] = self
@@ -63,10 +79,11 @@ function M.open(args)
 
   local env = vim.tbl_extend('force', { TERM = 'xterm-256color', COLORTERM = 'truecolor' }, opts.env)
   if opts.full_history then env.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = '1' end
-  local cmd = vim.list_extend(vim.deepcopy(opts.cmd), args or {})
+  local cmd = vim.list_extend(vim.deepcopy(opts.cmd), args)
   local ok, chan = pcall(vim.fn.jobstart, cmd, {
     pty = true, width = cols, height = rows, env = env,
     on_stdout = function(_, data)
+      if self.destroyed then return end
       self.vt:write(table.concat(data, '\n'))
       self:schedule_flush()
     end,
@@ -111,7 +128,34 @@ function Session:on_exit(code)
   self.rendering = false
 end
 
+--- Arguments that start Claude on this session's current conversation: the one it
+--- runs now (Claude records it per process, and it changes on /resume), else the id
+--- it was started with. Without a saved conversation, the original arguments.
+function Session:resume_args()
+  local id = self.session_id
+  pcall(function()
+    local f = ('%s/.claude/sessions/%d.json'):format(vim.env.HOME, vim.fn.jobpid(self.chan))
+    id = vim.json.decode(table.concat(vim.fn.readfile(f), '\n')).sessionId or id
+  end)
+  if not id or #vim.fn.glob('~/.claude/projects/*/' .. id .. '.jsonl', false, true) == 0 then
+    return self.args
+  end
+  local out, i, a = {}, 1, self.args
+  while i <= #a do
+    if SESSION_FLAGS[a[i]] then
+      -- drop the flag and its value, if it has one
+      if a[i] ~= '-c' and a[i] ~= '--continue' and a[i + 1] and not a[i + 1]:find('^%-') then i = i + 1 end
+    elseif not SESSION_FLAGS[a[i]:match('^[^=]*')] then
+      out[#out + 1] = a[i]
+    end
+    i = i + 1
+  end
+  return vim.list_extend(out, { '--resume', id })
+end
+
 function Session:destroy()
+  if self.destroyed then return end
+  self.destroyed = true
   if self.chan and not self.exited then pcall(vim.fn.jobstop, self.chan) end
   if self.vt then self.vt:close() end
   pcall(api.nvim_del_augroup_by_id, self.augroup)

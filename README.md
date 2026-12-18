@@ -87,6 +87,10 @@ The prompt box rows are replaced by the prompt text, one buffer line per prompt 
 - Large pastes become Claude's `[Pasted text #N]` placeholder, as they do in Claude itself.
 - History lines keep the width they had when they scrolled off.
 
+## Working on the plugin
+
+`:NeoClaudeReload` reloads the plugin's Lua code and restarts every open session on it, in the same window and on the same conversation (`claude --resume`). A reply in progress is cut off.
+
 ## Tests
 
 ```sh
