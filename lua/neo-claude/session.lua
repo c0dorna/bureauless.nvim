@@ -1,0 +1,534 @@
+-- One Claude Code process mirrored into a regular buffer.
+--
+-- Layout of the buffer:
+--   [0, hist_n)        lines that scrolled off Claude's screen (the conversation)
+--   [hist_n, end)      the live screen, with the prompt box rows replaced by the
+--                      prompt text itself (the "shadow"), one buffer line per line
+--
+-- Only the prompt box lines are editable. Edits there are turned into keystrokes for
+-- Claude; Claude's own changes to the prompt (history, completion, submit) are read
+-- back from the screen whenever no keystrokes are in flight.
+local config = require('neo-claude.config')
+local vterm = require('neo-claude.vterm')
+local input = require('neo-claude.input')
+local keys = require('neo-claude.keys')
+local highlight = require('neo-claude.highlight')
+
+local api, uv = vim.api, vim.uv
+local ns_hl = api.nvim_create_namespace('neo-claude.hl')
+local ns_link = api.nvim_create_namespace('neo-claude.link')
+local ns_prefix = api.nvim_create_namespace('neo-claude.prefix')
+
+local PREFIX_COLS = 2
+local SETTLE_MS = 250
+
+local Session = {}
+Session.__index = Session
+
+local M = { by_buf = {} }
+
+local function termcodes(s) return api.nvim_replace_termcodes(s, true, false, true) end
+
+-- Session lifecycle ---------------------------------------------------------------
+
+function M.open(args)
+  local err = vterm.check()
+  if err then
+    vim.notify('neo-claude: ' .. err, vim.log.levels.ERROR)
+    return
+  end
+  local opts = config.options
+  local self = setmetatable({
+    opts = opts, hist_n = 0, live = {}, pending_sb = {}, queue = {}, last_send = 0,
+    shadow = '', claude_cur = 0, lkl = 0, guessed = false, dirty_edit = false,
+  }, Session)
+
+  self.buf = api.nvim_create_buf(true, true)
+  M.by_buf[self.buf] = self
+  local bo = vim.bo[self.buf]
+  bo.bufhidden, bo.swapfile, bo.undolevels = 'hide', false, -1
+  api.nvim_buf_set_name(self.buf, ('neo-claude://%d/%s'):format(self.buf, vim.fn.getcwd()))
+  local win = api.nvim_get_current_win()
+  api.nvim_win_set_buf(win, self.buf)
+  self:setup_window(win)
+  bo.filetype = 'neo-claude'
+
+  local rows, cols = self:size(win)
+  self.vt = vterm.new({
+    rows = rows, cols = cols,
+    on_output = function(s) if self.chan then vim.fn.chansend(self.chan, s) end end,
+    on_scrollback = function(line) self.pending_sb[#self.pending_sb + 1] = line end,
+    on_clear = function() self.clear_hist = true end,
+  })
+
+  local env = vim.tbl_extend('force', { TERM = 'xterm-256color', COLORTERM = 'truecolor' }, opts.env)
+  if opts.full_history then env.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = '1' end
+  local cmd = vim.list_extend(vim.deepcopy(opts.cmd), args or {})
+  local ok, chan = pcall(vim.fn.jobstart, cmd, {
+    pty = true, width = cols, height = rows, env = env,
+    on_stdout = function(_, data)
+      self.vt:write(table.concat(data, '\n'))
+      self:schedule_flush()
+    end,
+    on_exit = function(_, code) vim.schedule(function() self:on_exit(code) end) end,
+  })
+  if not ok or chan <= 0 then
+    vim.notify('neo-claude: failed to start ' .. table.concat(cmd, ' '), vim.log.levels.ERROR)
+    return
+  end
+  self.chan = chan
+
+  self:attach()
+  self:keymaps()
+  return self
+end
+
+function Session:size(win)
+  local info = vim.fn.getwininfo(win)[1]
+  return math.max(api.nvim_win_get_height(win), 5), math.max(api.nvim_win_get_width(win) - info.textoff, 20)
+end
+
+function Session:setup_window(win)
+  local wo = vim.wo[win][0]
+  wo.number, wo.relativenumber, wo.signcolumn, wo.foldcolumn = false, false, 'no', '0'
+  wo.list, wo.spell, wo.wrap, wo.statuscolumn = false, false, true, ''
+end
+
+function Session:win()
+  local cur = api.nvim_get_current_win()
+  if api.nvim_win_get_buf(cur) == self.buf then return cur end
+  return vim.fn.win_findbuf(self.buf)[1]
+end
+
+function Session:on_exit(code)
+  self.exited = true
+  if not api.nvim_buf_is_valid(self.buf) then return end
+  self:flush()
+  self.rendering = true
+  vim.bo[self.buf].modifiable = true
+  api.nvim_buf_set_lines(self.buf, -1, -1, false, { '', ('[claude exited with code %d]'):format(code) })
+  vim.bo[self.buf].modifiable = false
+  self.rendering = false
+end
+
+function Session:destroy()
+  if self.chan and not self.exited then pcall(vim.fn.jobstop, self.chan) end
+  if self.vt then self.vt:close() end
+  pcall(api.nvim_del_augroup_by_id, self.augroup)
+  M.by_buf[self.buf] = nil
+end
+
+-- Rendering ------------------------------------------------------------------------
+
+function Session:schedule_flush()
+  if self.flush_pending then return end
+  self.flush_pending = true
+  vim.defer_fn(function()
+    self.flush_pending = false
+    if api.nvim_buf_is_valid(self.buf) then self:flush() end
+  end, self.opts.redraw_interval)
+end
+
+local function line_sig(line)
+  local t = { line.text }
+  for _, run in ipairs(line.runs or {}) do
+    t[#t + 1] = ('%d:%d:%s:%s'):format(run[1], run[2], highlight.group(run[3]) or '', run[3].url or '')
+  end
+  return table.concat(t, '\0')
+end
+
+function Session:paint(row, line)
+  for _, run in ipairs(line.runs or {}) do
+    local group = highlight.group(run[3])
+    if group then
+      api.nvim_buf_set_extmark(self.buf, ns_hl, row, run[1], { end_col = run[2], hl_group = group })
+    end
+    if run[3].url then
+      api.nvim_buf_set_extmark(self.buf, ns_link, row, run[1], { end_col = run[2], url = run[3].url })
+    end
+  end
+  if line.prefix then
+    api.nvim_buf_set_extmark(self.buf, ns_prefix, row, 0, {
+      virt_text = { line.prefix }, virt_text_pos = 'inline', right_gravity = false,
+    })
+  end
+end
+
+local function clear(buf, first, last)
+  for _, ns in ipairs({ ns_hl, ns_link, ns_prefix }) do api.nvim_buf_clear_namespace(buf, ns, first, last) end
+end
+
+--- Strips the prompt prefix columns from a screen row.
+local function strip(line)
+  local b = line.col_bytes[PREFIX_COLS] or #line.text
+  return line.text:sub(b + 1)
+end
+
+function Session:read_back(reg, rows, crow, ccol)
+  if #self.queue > 0 or self.dirty_edit or uv.now() - self.last_send < SETTLE_MS then return end
+  local stripped = {}
+  for r = reg.first, reg.last do stripped[#stripped + 1] = strip(rows[r + 1]) end
+  local text, guessed
+  if reg.first == reg.last and self.vt:cell_dim(reg.first, PREFIX_COLS) then
+    text, guessed = '', false -- dim placeholder ("Try ...") means an empty prompt
+  else
+    text, guessed = input.read_text(stripped, self.vt.cols - PREFIX_COLS)
+  end
+  if text:gsub('%s', '') ~= self.shadow:gsub('%s', '') then
+    self.shadow, self.guessed = text, guessed
+  end
+  if crow >= reg.first and crow <= reg.last then
+    local off = 0
+    for i = 1, crow - reg.first do
+      off = off + input.len(stripped[i]) + (input.len(stripped[i]) >= self.vt.cols - PREFIX_COLS - 1 and 0 or 1)
+    end
+    local line = rows[crow + 1]
+    local from, to = line.col_bytes[PREFIX_COLS] or 0, line.col_bytes[ccol] or #line.text
+    self.claude_cur = math.min(off + input.len(line.text:sub(from + 1, to)), input.len(self.shadow))
+  end
+end
+
+function Session:flush()
+  local buf, vt = self.buf, self.vt
+  local win = self:win()
+  local cursor = win and api.nvim_win_get_cursor(win)
+  local rel -- cursor position relative to the prompt box
+  if cursor and self.region and cursor[1] - 1 >= self.region.start
+      and cursor[1] - 1 < self.region.start + self.region.count then
+    rel = { cursor[1] - 1 - self.region.start, cursor[2] }
+  end
+  local follow = cursor and cursor[1] - 1 >= self.hist_n
+
+  self.rendering = true
+  vim.bo[buf].modifiable = true
+
+  if self.clear_hist then
+    api.nvim_buf_set_lines(buf, 0, self.hist_n, false, {})
+    self.hist_n, self.clear_hist = 0, false
+  end
+  if #self.pending_sb > 0 then
+    local texts = {}
+    for i, line in ipairs(self.pending_sb) do texts[i] = line.text end
+    api.nvim_buf_set_lines(buf, self.hist_n, self.hist_n, false, texts)
+    for i, line in ipairs(self.pending_sb) do self:paint(self.hist_n + i - 1, line) end
+    self.hist_n = self.hist_n + #texts
+    self.pending_sb = {}
+  end
+
+  local rows, texts = {}, {}
+  for r = 0, vt.rows - 1 do
+    rows[r + 1] = vt:row(r)
+    texts[r + 1] = rows[r + 1].text
+  end
+  local crow, ccol = vt:cursor()
+  local reg = input.find_region(texts, crow, vt.cols)
+  if reg then self:read_back(reg, rows, crow, ccol) end
+
+  local live, region_start, region_count = {}, nil, 0
+  local last = #rows
+  while last > 0 and rows[last].text == '' and not (reg and last - 1 <= reg.last) do last = last - 1 end
+  local r = 0
+  while r < last do
+    if reg and r == reg.first then
+      region_start = #live
+      local first_row = rows[r + 1]
+      local pb = first_row.col_bytes[PREFIX_COLS] or 0
+      local prefix_group
+      for _, run in ipairs(first_row.runs) do
+        if run[1] == 0 then prefix_group = highlight.group(run[3]); break end
+      end
+      local plines = vim.split(self.shadow, '\n', { plain = true })
+      region_count = #plines
+      for i, l in ipairs(plines) do
+        local prefix = i == 1 and { first_row.text:sub(1, pb), prefix_group or 'Normal' } or { (' '):rep(PREFIX_COLS) }
+        live[#live + 1] = { text = l, prefix = prefix, sig = 'P' .. prefix[1] .. '\0' .. l }
+      end
+      r = reg.last + 1
+    else
+      local line = rows[r + 1]
+      line.sig = line_sig(line)
+      live[#live + 1] = line
+      r = r + 1
+    end
+  end
+
+  local h = self.hist_n
+  if #live == #self.live and api.nvim_buf_line_count(buf) == h + #live then
+    for i, line in ipairs(live) do
+      if line.sig ~= self.live[i].sig then
+        api.nvim_buf_set_lines(buf, h + i - 1, h + i, false, { line.text })
+        clear(buf, h + i - 1, h + i)
+        self:paint(h + i - 1, line)
+      end
+    end
+  else
+    local t = {}
+    for i, line in ipairs(live) do t[i] = line.text end
+    api.nvim_buf_set_lines(buf, h, -1, false, t)
+    clear(buf, h, -1)
+    for i, line in ipairs(live) do self:paint(h + i - 1, line) end
+  end
+  self.live = live
+  self.region = region_start and { start = h + region_start, count = region_count } or nil
+
+  if win then
+    if rel and self.region then
+      local row = self.region.start + math.min(rel[1], self.region.count - 1)
+      local len = #(api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or '')
+      pcall(api.nvim_win_set_cursor, win, { row + 1, math.min(rel[2], len) })
+    elseif follow then
+      api.nvim_win_call(win, function()
+        local view = vim.fn.winsaveview()
+        local top = math.max(1, api.nvim_buf_line_count(buf) - api.nvim_win_get_height(win) + 1)
+        if view.topline < top then
+          view.topline = top
+          vim.fn.winrestview(view)
+        end
+      end)
+    end
+  end
+  self:update_modifiable()
+  self.rendering = false
+end
+
+-- Prompt box editing ---------------------------------------------------------------
+
+function Session:cursor_in_region(win)
+  win = win or self:win()
+  if not (win and self.region) then return nil end
+  local c = api.nvim_win_get_cursor(win)
+  local rel = c[1] - 1 - self.region.start
+  if rel >= 0 and rel < math.max(self.region.count, 1) then return rel, c[2] end
+end
+
+function Session:update_modifiable()
+  if self.exited then
+    vim.bo[self.buf].modifiable = false
+    return
+  end
+  vim.bo[self.buf].modifiable = self:cursor_in_region() ~= nil
+end
+
+function Session:region_lines()
+  return api.nvim_buf_get_lines(self.buf, self.region.start, self.region.start + self.region.count, false)
+end
+
+--- Tokenizes keystrokes so chunks never split an escape sequence or a character.
+local function chunks(s, size)
+  local out, cur = {}, {}
+  local n, i = 0, 1
+  while i <= #s do
+    local tok = s:match('^\27%[[%d;]*[%a~]', i) or s:match('^[%z\1-\127\194-\244][\128-\191]*', i)
+    if n + #tok > size and n > 0 then
+      out[#out + 1] = table.concat(cur)
+      cur, n = {}, 0
+    end
+    cur[#cur + 1] = tok
+    n = n + #tok
+    i = i + #tok
+  end
+  if n > 0 then out[#out + 1] = table.concat(cur) end
+  return out
+end
+
+--- Queues keystrokes for Claude. Text goes out in small chunks; `alone` keys (submit,
+--- interrupt, passthrough) get a write of their own with a pause before it, because
+--- Claude reads a multi-byte write as pasted text and would insert a newline instead
+--- of submitting.
+function Session:send(bytes, alone)
+  if bytes == '' or not self.chan or self.exited then return end
+  if alone then
+    self.queue[#self.queue + 1] = { bytes, 30 }
+  else
+    for _, c in ipairs(chunks(bytes, self.opts.type_chunk)) do self.queue[#self.queue + 1] = { c, 2 } end
+  end
+  if self.pumping then return end
+  self.pumping = true
+  local function step()
+    local item = self.queue[1]
+    if not item or self.exited then
+      self.pumping = false
+      return
+    end
+    local wait = item[2]
+    item[2] = 0
+    if wait > 2 and uv.now() - self.last_send < wait then
+      return vim.defer_fn(step, wait)
+    end
+    table.remove(self.queue, 1)
+    vim.fn.chansend(self.chan, item[1])
+    self.last_send = uv.now()
+    vim.defer_fn(step, 2)
+  end
+  step()
+end
+
+function Session:sync()
+  if not self.region or not self.dirty_edit then return end
+  self.dirty_edit = false
+  if self.region.count == 0 then
+    self.rendering = true
+    api.nvim_buf_set_lines(self.buf, self.region.start, self.region.start, false, { '' })
+    self.region.count = 1
+    self.rendering = false
+  end
+  local lines = self:region_lines()
+  local new = table.concat(lines, '\n')
+  local rel, col = self:cursor_in_region()
+  local cur = rel and input.offset(lines, rel, col) or math.min(self.lkl, input.len(new))
+  local k
+  if self.guessed then
+    k = input.replace(input.len(self.shadow) + #lines + 1, new, cur)
+  else
+    k = input.plan(self.shadow, self.claude_cur, new, cur)
+  end
+  self.shadow, self.claude_cur, self.lkl, self.guessed = new, cur, cur, false
+  self:send(k)
+end
+
+function Session:on_cursor()
+  self:update_modifiable()
+  if self.dirty_edit or self.rendering then return end
+  local rel, col = self:cursor_in_region()
+  if not rel then return end
+  local cur = input.offset(self:region_lines(), rel, col)
+  self.lkl = cur
+  if cur ~= self.claude_cur then
+    self:send(input.plan(self.shadow, self.claude_cur, self.shadow, cur))
+    self.claude_cur = cur
+  end
+end
+
+function Session:attach()
+  api.nvim_buf_attach(self.buf, false, {
+    on_lines = function(_, _, _, first, last_old, last_new)
+      if self.rendering then return end
+      local reg = self.region
+      if reg and first >= reg.start and last_old <= reg.start + reg.count then
+        reg.count = reg.count + last_new - last_old
+        self.dirty_edit = true
+        vim.schedule(function() self:sync() end)
+      else
+        -- Edits outside the prompt box (e.g. a visual selection that crossed its
+        -- border) are undone by redrawing everything from the emulator.
+        self.live = {}
+        vim.schedule(function() self:flush() end)
+      end
+    end,
+    on_detach = function() self:destroy() end,
+  })
+
+  self.augroup = api.nvim_create_augroup('neo-claude.' .. self.buf, { clear = true })
+  api.nvim_create_autocmd({ 'CursorMoved', 'CursorMovedI' }, {
+    group = self.augroup, buffer = self.buf, callback = function() self:on_cursor() end,
+  })
+  api.nvim_create_autocmd('BufWinEnter', {
+    group = self.augroup, buffer = self.buf,
+    callback = function() self:setup_window(api.nvim_get_current_win()); self:resize() end,
+  })
+  api.nvim_create_autocmd({ 'WinResized', 'VimResized' }, {
+    group = self.augroup, callback = function() self:resize() end,
+  })
+  api.nvim_create_autocmd('ColorScheme', { group = self.augroup, callback = highlight.refresh })
+  api.nvim_create_autocmd('BufWipeout', {
+    group = self.augroup, buffer = self.buf, callback = function() self:destroy() end,
+  })
+end
+
+function Session:resize()
+  local win = self:win()
+  if not win or self.exited then return end
+  local rows, cols = self:size(win)
+  if rows == self.vt.rows and cols == self.vt.cols then return end
+  self.vt:resize(rows, cols)
+  pcall(vim.fn.jobresize, self.chan, cols, rows)
+  self:schedule_flush()
+end
+
+-- Keys -------------------------------------------------------------------------------
+
+function Session:link_under_cursor()
+  local c = api.nvim_win_get_cursor(0)
+  local row, col = c[1] - 1, c[2]
+  for _, m in ipairs(api.nvim_buf_get_extmarks(self.buf, ns_link, { row, 0 }, { row, -1 }, { details = true })) do
+    local d = m[4]
+    if m[3] <= col and col < (d.end_col or m[3] + 1) and d.url then return d.url end
+  end
+end
+
+--- Raw mode: every key goes straight to Claude. Used when Claude shows a dialog or
+--- menu instead of the prompt box. Ends on `keys.raw_exit` or when the prompt box
+--- comes back.
+function Session:raw()
+  local exit = vim.fn.keytrans(termcodes(self.opts.keys.raw_exit))
+  while not self.exited do
+    vim.cmd.redraw()
+    api.nvim_echo({ { '-- CLAUDE --', 'ModeMsg' } }, false, {})
+    local ok, c = pcall(vim.fn.getcharstr)
+    if not ok then break end
+    local nt = vim.fn.keytrans(c)
+    if nt == exit then break end
+    local bytes = keys.encode(nt)
+    if bytes then self:send(bytes, true) end
+    if vim.wait(80, function() return self.region ~= nil end, 10) then break end
+  end
+  api.nvim_echo({ { '' } }, false, {})
+end
+
+function Session:enter_insert(key)
+  if not self.region then return self:raw() end
+  if not self:cursor_in_region() then
+    local lines = self:region_lines()
+    local row, col = input.position(lines, math.min(self.lkl, input.len(table.concat(lines, '\n'))))
+    if key == 'i' and col >= #lines[row + 1] and col > 0 then key = 'a' end
+    api.nvim_win_set_cursor(0, { self.region.start + row + 1, col })
+    self:update_modifiable()
+  end
+  api.nvim_feedkeys(key, 'ni', false)
+end
+
+function Session:keymaps()
+  local o = self.opts.keys
+  local function map(mode, lhs, fn)
+    vim.keymap.set(mode, lhs, fn, { buffer = self.buf, nowait = true, desc = 'neo-claude' })
+  end
+  local function fallback(lhs) api.nvim_feedkeys(termcodes(lhs), 'ni', false) end
+
+  for _, k in ipairs({ 'a', 'A', 'i', 'I', 'o', 'O' }) do
+    map('n', k, function() self:enter_insert(k) end)
+  end
+  if o.open_link then
+    map('n', o.open_link, function()
+      local url = self:link_under_cursor()
+      if url then vim.ui.open(url) else fallback(o.open_link) end
+    end)
+  end
+  if o.submit then
+    map('i', o.submit, function()
+      if not self:cursor_in_region() then return fallback(o.submit) end
+      self:sync()
+      self:send('\r', true)
+    end)
+  end
+  if o.interrupt then
+    map({ 'n', 'i' }, o.interrupt, function() self:sync(); self:send('\27', true) end)
+  end
+  if o.esc_interrupts then map('n', '<Esc>', function() self:send('\27', true) end) end
+  for _, lhs in ipairs(o.passthrough.n or {}) do
+    local bytes = keys.encode(lhs)
+    if bytes then map('n', lhs, function() self:send(bytes, true) end) end
+  end
+  for _, lhs in ipairs(o.passthrough.i or {}) do
+    local bytes = keys.encode(config.insert_remap[lhs] or lhs)
+    if bytes then
+      map('i', lhs, function()
+        if not self:cursor_in_region() then return fallback(lhs) end
+        self:sync()
+        self:send(bytes, true)
+      end)
+    end
+  end
+end
+
+M.Session = Session
+return M

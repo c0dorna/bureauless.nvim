@@ -1,0 +1,47 @@
+local M = {}
+
+M.defaults = {
+  --- Command used to start Claude Code. Extra `:NeoClaude` arguments are appended.
+  cmd = { 'claude' },
+  --- Keep Claude out of fullscreen mode so the whole conversation lands in the buffer
+  --- (sets CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1). With `false`, the buffer only
+  --- mirrors the visible screen.
+  full_history = true,
+  --- Extra environment variables for the Claude process.
+  env = {},
+  keys = {
+    --- Normal mode: open the link under the cursor, falling back to the key's default.
+    open_link = '<CR>',
+    --- Insert mode inside the prompt box: send the prompt.
+    submit = '<CR>',
+    --- Any mode: interrupt Claude (sends Esc to it).
+    interrupt = '<C-c>',
+    --- Normal mode <Esc> also interrupts Claude when true.
+    esc_interrupts = false,
+    --- Leaves raw mode (keys typed straight to Claude, used for dialogs and menus).
+    raw_exit = '<C-\\>',
+    --- Keys forwarded to Claude as-is. `n` applies in normal mode anywhere in the
+    --- buffer, `i` in insert mode inside the prompt box.
+    passthrough = {
+      n = { '<S-Tab>', '<M-p>', '<M-t>' },
+      i = { '<S-Tab>', '<M-p>', '<M-t>', '<Tab>', '<C-n>', '<C-p>' },
+    },
+  },
+  --- Milliseconds between screen refreshes while Claude is drawing.
+  redraw_interval = 16,
+  --- Bytes per write when typing into Claude. Larger single writes are treated by
+  --- Claude as a paste and may be collapsed into a "[Pasted text]" placeholder.
+  type_chunk = 64,
+}
+
+--- `<C-n>`/`<C-p>` in insert mode move through Claude's menus.
+M.insert_remap = { ['<C-n>'] = '<Down>', ['<C-p>'] = '<Up>' }
+
+M.options = vim.deepcopy(M.defaults)
+
+function M.setup(opts)
+  M.options = vim.tbl_deep_extend('force', vim.deepcopy(M.defaults), opts or {})
+  return M.options
+end
+
+return M
