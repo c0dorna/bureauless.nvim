@@ -41,6 +41,22 @@ function M.find_region(rows, cursor_row, cols)
   return { first = top + 1, last = bottom - 1 }
 end
 
+--- Identity of the dialog on screen: the first non-blank row under the lowest
+--- horizontal rule (its title, e.g. "Resume session", "Bash command"), digits
+--- removed so counters like "(3 of 48)" do not change it.
+--- @param rows string[] screen row texts
+--- @return string?
+function M.dialog_id(rows, cols)
+  for r = #rows, 1, -1 do
+    if is_separator(rows[r], cols) then
+      for k = r + 1, #rows do
+        if rows[k]:find('%S') then return (rows[k]:gsub('%d', '')) end
+      end
+      return nil
+    end
+  end
+end
+
 --- Reads the prompt text from the box's rows (already stripped of the 2-column prefix).
 --- Claude wraps long lines itself, so a row that reaches near the right edge is taken
 --- as soft-wrapped; `guessed` reports whether any such guess was needed.

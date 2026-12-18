@@ -71,4 +71,10 @@ return {
   ['plan: control characters are not typed as keys'] = function(t)
     t.eq('a\tb\nc', input.plan('', 0, 'a\27\tb\nc\3', 7):gsub(K.newline, '\n'):gsub('\27%[[CD]', ''))
   end,
+  ['dialog_id: title under the lowest rule, digits ignored'] = function(t)
+    local R = ('─'):rep(20)
+    t.eq('  Resume session ( of )', input.dialog_id({ 'x', R, '', '  Resume session (3 of 48)', '  ⌕' }, 20))
+    t.eq(input.dialog_id({ R, 'Resume session (1 of 9)' }, 20), input.dialog_id({ R, 'Resume session (2 of 9)' }, 20))
+    t.eq(nil, input.dialog_id({ 'no rule here' }, 20))
+  end,
 }

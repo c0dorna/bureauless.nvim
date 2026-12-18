@@ -348,6 +348,14 @@ function Session:flush()
       self.dialog = true
       if inserting and not self.dialog_insert then vim.cmd.stopinsert() end
     end
+    if self.dialog_insert and input.dialog_id(texts, vt.cols) ~= self.insert_dialog then
+      -- Another dialog took its place (a permission prompt, say): stop typing into it,
+      -- so keys meant for the old one cannot answer the new one.
+      self.dialog_insert = false
+      self:dialog_keys(false)
+      if inserting then vim.cmd.stopinsert() end
+      vim.notify('neo-claude: the dialog changed, left insert mode', vim.log.levels.WARN)
+    end
     if self.dialog_insert and current then self:goto_claude_cursor(win, rows, crow, ccol) end
   end
 
@@ -628,7 +636,14 @@ end
 --- first. In a dialog: type into it (InsertCharPre forwards every character).
 function Session:enter_insert(key)
   local win = api.nvim_get_current_win()
-  if self.dialog or not self.region then
+  if not self.region and not self.dialog then
+    -- The prompt box just disappeared: wait to see whether a dialog really took over.
+    vim.wait(DIALOG_MS * 2, function() return self.region ~= nil or self.dialog end, 10)
+  end
+  if self.dialog then
+    local texts = {}
+    for r = 0, self.vt.rows - 1 do texts[r + 1] = self.vt:row(r).text end
+    self.insert_dialog = input.dialog_id(texts, self.vt.cols)
     self.dialog_insert = true
     self:dialog_keys(true)
     self:update_modifiable()
