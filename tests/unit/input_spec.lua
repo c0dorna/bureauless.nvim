@@ -1,0 +1,71 @@
+local input = require('neo-claude.input')
+local K = input.KEY
+
+--- Simulates Claude's prompt editing (verified behavior: arrows cross lines,
+--- backspace at offset 0 is a no-op, ctrl-j inserts a newline).
+local function apply(text, cur, keys)
+  local chars = input.chars(text)
+  local i = 1
+  while i <= #keys do
+    if keys:sub(i, i + 2) == K.left then cur = math.max(cur - 1, 0); i = i + 3
+    elseif keys:sub(i, i + 2) == K.right then cur = math.min(cur + 1, #chars); i = i + 3
+    elseif keys:sub(i, i) == K.backspace then
+      if cur > 0 then table.remove(chars, cur); cur = cur - 1 end
+      i = i + 1
+    else
+      local ch = keys:match('^[%z\1-\127\194-\244][\128-\191]*', i)
+      table.insert(chars, cur + 1, ch)
+      cur = cur + 1
+      i = i + #ch
+    end
+  end
+  return table.concat(chars), cur
+end
+
+return {
+  ['plan: insert in the middle'] = function(t)
+    local k = input.plan('hello world', 11, 'hello big world', 9)
+    t.eq({ 'hello big world', 9 }, { apply('hello world', 11, k) })
+  end,
+  ['plan: delete across lines'] = function(t)
+    local old, new = 'one\ntwo\nthree', 'one\nthree'
+    local k = input.plan(old, 0, new, 4)
+    t.eq({ new, 4 }, { apply(old, 0, k) })
+  end,
+  ['plan: multibyte characters'] = function(t)
+    local old, new = 'café ☕', 'café au lait ☕'
+    local k = input.plan(old, 2, new, input.len(new))
+    t.eq({ new, input.len(new) }, { apply(old, 2, k) })
+  end,
+  ['plan: cursor move only'] = function(t)
+    t.eq(K.left:rep(3), input.plan('abcdef', 6, 'abcdef', 3))
+  end,
+  ['plan: no change, no keys'] = function(t)
+    t.eq('', input.plan('abc', 1, 'abc', 1))
+  end,
+  ['replace: rewrites with an overestimated length'] = function(t)
+    local k = input.replace(50, 'fresh\ntext', 2)
+    t.eq({ 'fresh\ntext', 2 }, { apply('stale stuff', 4, k) })
+  end,
+  ['offset and position round-trip'] = function(t)
+    local lines = { 'ab', 'cdé', '' }
+    for _, rc in ipairs({ { 0, 0 }, { 0, 2 }, { 1, 0 }, { 1, 2 }, { 1, 4 }, { 2, 0 } }) do
+      local off = input.offset(lines, rc[1], rc[2])
+      t.eq(rc, { input.position(lines, off) })
+    end
+  end,
+  ['find_region: between the rules around the cursor'] = function(t)
+    local rule = ('─'):rep(40)
+    local rows = { 'chat', 'more chat', rule, '❯ hello', '  world', rule, '  status' }
+    t.eq({ first = 3, last = 4 }, input.find_region(rows, 3, 40))
+    t.eq(nil, input.find_region(rows, 0, 40))
+  end,
+  ['find_region: short dashes are not rules'] = function(t)
+    local rows = { '──', '❯ x', '──' }
+    t.eq(nil, input.find_region(rows, 1, 40))
+  end,
+  ['read_text: newline vs soft wrap'] = function(t)
+    t.eq({ 'abc\ndef', false }, { input.read_text({ 'abc', 'def' }, 10) })
+    t.eq({ '123456789xyz', true }, { input.read_text({ '123456789', 'xyz' }, 10) })
+  end,
+}

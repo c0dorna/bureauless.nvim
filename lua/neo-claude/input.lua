@@ -1,0 +1,130 @@
+-- Pure helpers for Claude's prompt box: finding it on screen, reading its text,
+-- and planning the keystrokes that turn Claude's text into the buffer's text.
+local M = {}
+
+M.KEY = { left = '\27[D', right = '\27[C', backspace = '\127', newline = '\n' }
+
+local CHAR = '[%z\1-\127\194-\244][\128-\191]*'
+
+--- Splits a UTF-8 string into characters.
+function M.chars(s)
+  local t = {}
+  for ch in s:gmatch(CHAR) do t[#t + 1] = ch end
+  return t
+end
+
+function M.len(s)
+  local n = 0
+  for _ in s:gmatch(CHAR) do n = n + 1 end
+  return n
+end
+
+local function is_separator(text, cols)
+  local n = M.len(text)
+  return n >= math.max(10, math.floor(cols / 2)) and text:gsub('─', '') == ''
+end
+
+--- Locates the prompt box: the rows between the two horizontal rules around the cursor.
+--- @param rows string[] screen row texts, 1-based list for screen rows 0..n-1
+--- @param cursor_row integer 0-based cursor row
+--- @param cols integer screen width
+--- @return { first: integer, last: integer }? 0-based inclusive content rows
+function M.find_region(rows, cursor_row, cols)
+  local top, bottom
+  for r = cursor_row - 1, 0, -1 do
+    if is_separator(rows[r + 1] or '', cols) then top = r; break end
+  end
+  for r = cursor_row + 1, #rows - 1 do
+    if is_separator(rows[r + 1] or '', cols) then bottom = r; break end
+  end
+  if not top or not bottom or bottom - top < 2 then return nil end
+  return { first = top + 1, last = bottom - 1 }
+end
+
+--- Reads the prompt text from the box's rows (already stripped of the 2-column prefix).
+--- Claude wraps long lines itself, so a row that reaches near the right edge is taken
+--- as soft-wrapped; `guessed` reports whether any such guess was needed.
+--- @param rows string[] stripped row texts
+--- @param width integer usable text width (screen cols minus prefix)
+--- @return string text, boolean guessed
+function M.read_text(rows, width)
+  local out, guessed = {}, false
+  for i, row in ipairs(rows) do
+    out[#out + 1] = row
+    if i < #rows then
+      if M.len(row) >= width - 1 then
+        guessed = true
+      else
+        out[#out + 1] = '\n'
+      end
+    end
+  end
+  return table.concat(out), guessed
+end
+
+--- Character offset of (row, byte col) in a list of lines joined by '\n'.
+function M.offset(lines, row, col)
+  local n = 0
+  for i = 1, row do n = n + M.len(lines[i]) + 1 end
+  return n + M.len((lines[row + 1] or ''):sub(1, col))
+end
+
+--- Inverse of `offset`: returns 0-based row and byte col.
+function M.position(lines, off)
+  for i, line in ipairs(lines) do
+    local n = M.len(line)
+    if off <= n then
+      local chars = M.chars(line)
+      local col = 0
+      for k = 1, off do col = col + #chars[k] end
+      return i - 1, col
+    end
+    off = off - n - 1
+  end
+  local last = #lines
+  return math.max(last - 1, 0), #(lines[last] or '')
+end
+
+local function move(from, to)
+  if to > from then return M.KEY.right:rep(to - from) end
+  if to < from then return M.KEY.left:rep(from - to) end
+  return ''
+end
+
+local function typed(chars, i, j)
+  local t = {}
+  for k = i, j do t[#t + 1] = chars[k] == '\n' and M.KEY.newline or chars[k] end
+  return table.concat(t)
+end
+
+--- Keystrokes that make Claude's prompt go from `old` (cursor `old_cur`) to `new`
+--- (cursor `new_cur`). Offsets are in characters. Only the changed middle is retyped.
+--- @return string keys
+function M.plan(old, old_cur, new, new_cur)
+  local a, b = M.chars(old), M.chars(new)
+  local p = 0
+  while p < #a and p < #b and a[p + 1] == b[p + 1] do p = p + 1 end
+  local s = 0
+  while s < #a - p and s < #b - p and a[#a - s] == b[#b - s] do s = s + 1 end
+  local del_end = #a - s
+  local keys = {}
+  if del_end > p or #b - s > p then
+    keys[#keys + 1] = move(old_cur, del_end)
+    keys[#keys + 1] = M.KEY.backspace:rep(del_end - p)
+    keys[#keys + 1] = typed(b, p + 1, #b - s)
+    old_cur = #b - s
+  end
+  keys[#keys + 1] = move(old_cur, new_cur)
+  return table.concat(keys)
+end
+
+--- Keystrokes that replace whatever Claude holds with `new`, without knowing the old
+--- text exactly: go to the end, erase generously (extra backspaces at the start are
+--- no-ops in Claude), retype.
+--- @param upper integer upper bound on the old text's length in characters
+function M.replace(upper, new, new_cur)
+  local b = M.chars(new)
+  return M.KEY.right:rep(upper) .. M.KEY.backspace:rep(upper) .. typed(b, 1, #b) .. move(#b, new_cur)
+end
+
+return M
