@@ -224,6 +224,7 @@ function Session:read_back(reg, rows, crow, ccol)
     vim.defer_fn(function() if not self.destroyed then self:schedule_flush() end end, wait + 10)
     return
   end
+  self.stale = false
   local stripped = {}
   for r = reg.first, reg.last do stripped[#stripped + 1] = strip(rows[r + 1]) end
   local text, guessed
@@ -469,7 +470,10 @@ end
 --- of submitting.
 function Session:send(bytes, alone)
   if bytes == '' or not self.chan or self.exited then return end
+  -- Keys sent alone (submit, interrupt, history) change Claude's prompt in ways the
+  -- buffer's copy cannot predict; it is stale until the next read-back.
   if alone then
+    self.stale = true
     self.queue[#self.queue + 1] = { bytes, 30 }
   else
     for _, c in ipairs(chunks(bytes, self.opts.type_chunk)) do self.queue[#self.queue + 1] = { c, 2 } end
@@ -533,7 +537,9 @@ function Session:on_cursor()
     self:clamp(api.nvim_get_current_win())
   end
   self:update_modifiable()
-  if self.dirty_edit then return end
+  -- A stale copy would turn the cursor step into keys for a prompt that is gone
+  -- (Left on an empty one sends the session to the background).
+  if self.dirty_edit or self.stale then return end
   local rel, col = self:cursor_in_region()
   if not rel then return end
   local cur = input.offset(self:region_lines(), rel, col)

@@ -129,6 +129,19 @@ return {
     t.eq('', wait_prompt(''))
     t.ok(vim.wait(2000, function() return session.shadow == '' end, 50), 'stale prompt: ' .. session.shadow)
   end,
+  ['7c leaving insert right after submitting keeps the session in front'] = function(t)
+    setup(t)
+    -- The submit empties Claude's prompt before the buffer shows it; the cursor
+    -- step of <Esc> must not reach Claude as Left, which on an empty prompt opens
+    -- the agents view and sends the session to the background.
+    feed('i/clear<CR><Esc>')
+    vim.wait(2000)
+    for r = 0, session.vt.rows - 1 do
+      t.ok(not session.vt:row(r).text:find('moved to the background', 1, true), 'session went to the background')
+    end
+    t.ok(vim.wait(3000, function() return session.region ~= nil end, 50), 'the prompt box did not come back')
+    t.eq('', wait_prompt(''))
+  end,
   ['8 links open with <CR>, and history is kept'] = function(t)
     setup(t)
     if vim.env.NEO_CLAUDE_LIVE ~= '1' then t.skip('set NEO_CLAUDE_LIVE=1 to let Claude answer') end
