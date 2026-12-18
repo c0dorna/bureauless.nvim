@@ -40,7 +40,19 @@ With lazy.nvim:
 | normal, insert | `<S-Tab>` `<M-p>` `<M-t>` | Passed to Claude (mode cycle, model picker, thinking) |
 | insert (prompt box) | `<Tab>` `<C-n>` `<C-p>` | Passed to Claude (completion, menu down/up) |
 
-When Claude shows a dialog or menu instead of the prompt box (permission prompts, `/model`...), `a`/`i` enter *raw mode*: every key goes straight to Claude until the prompt box is back, or until `<C-\>`.
+Insert mode inside the prompt box never leaves it: backspace at its start does nothing, and `<Up>` on its first line or `<Down>` on its last go to Claude, which recalls its prompt history.
+
+When Claude shows a dialog or menu instead of the prompt box (permission prompts, `/resume`, `/model`...), you land in normal mode:
+
+| Mode | Key | Action |
+|---|---|---|
+| normal | `j` `k` `<Down>` `<Up>` | Move through the menu (only on Claude's screen; in the history above it they move the cursor as usual) |
+| normal | `<CR>` | Select |
+| normal | `a` `i`... | Type into the dialog (its search field, numbered choices): characters, arrows, `<BS>`, `<CR>` and ctrl chords go to Claude |
+| insert | your usual way out (`<Esc>`, `jk`...) | Back to normal mode in the dialog |
+| normal, insert | `<C-c>` | Esc for Claude: clears the search, then closes the dialog |
+
+When the dialog closes while you type into it, you continue in the prompt box.
 
 ## Configuration
 
@@ -56,7 +68,6 @@ require('neo-claude').setup({
     submit = '<CR>',
     interrupt = '<C-c>',
     esc_interrupts = false, -- also interrupt with <Esc> in normal mode
-    raw_exit = '<C-\\>',
     passthrough = {
       n = { '<S-Tab>', '<M-p>', '<M-t>' },
       i = { '<S-Tab>', '<M-p>', '<M-t>', '<Tab>', '<C-n>', '<C-p>' },

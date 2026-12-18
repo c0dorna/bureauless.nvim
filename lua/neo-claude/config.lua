@@ -18,8 +18,6 @@ M.defaults = {
     interrupt = '<C-c>',
     --- Normal mode <Esc> also interrupts Claude when true.
     esc_interrupts = false,
-    --- Leaves raw mode (keys typed straight to Claude, used for dialogs and menus).
-    raw_exit = '<C-\\>',
     --- Keys forwarded to Claude as-is. `n` applies in normal mode anywhere in the
     --- buffer, `i` in insert mode inside the prompt box.
     passthrough = {

@@ -8,6 +8,10 @@
 -- Only the prompt box lines are editable. Edits there are turned into keystrokes for
 -- Claude; Claude's own changes to the prompt (history, completion, submit) are read
 -- back from the screen whenever no keystrokes are in flight.
+--
+-- When Claude replaces the prompt box with a dialog or menu (permission prompts,
+-- /resume, /model), the session is in "dialog" state: normal-mode j/k/<CR> drive the
+-- menu, and insert mode types into it (its search field) instead of the buffer.
 local config = require('neo-claude.config')
 local vterm = require('neo-claude.vterm')
 local input = require('neo-claude.input')
@@ -22,7 +26,10 @@ local ns_prefix = api.nvim_create_namespace('neo-claude.prefix')
 
 local PREFIX_COLS = 2
 local SETTLE_MS = 250
-local KEY_LEFT = input.KEY.left
+-- The prompt box must stay gone this long before it counts as a dialog, so a frame
+-- caught mid-redraw does not kick the user out of insert mode.
+local DIALOG_MS = 150
+local KEY_UP, KEY_DOWN, KEY_LEFT = '\27[A', '\27[B', input.KEY.left
 -- Flags that already pick which conversation Claude opens.
 local SESSION_FLAGS = { ['--resume'] = true, ['-r'] = true, ['--continue'] = true, ['-c'] = true,
   ['--session-id'] = true, ['--from-pr'] = true, ['--teleport'] = true }
@@ -321,8 +328,30 @@ function Session:flush()
   end
   self.live = live
   self.region = region_start and { start = h + region_start, count = region_count } or nil
+  local current = win and win == api.nvim_get_current_win()
+  local inserting = current and api.nvim_get_mode().mode:find('^i') ~= nil
 
-  if win then
+  if self.region then
+    self.no_region_since, self.dialog = nil, false
+    if self.dialog_insert then
+      -- The dialog closed while typing into it: carry on in the prompt box.
+      self.dialog_insert, rel = false, nil
+      self:dialog_keys(false)
+      if current then self:goto_lkl(win) end
+    end
+  elseif not self.exited then
+    local now = uv.now()
+    self.no_region_since = self.no_region_since or now
+    if now - self.no_region_since < DIALOG_MS then
+      vim.defer_fn(function() if api.nvim_buf_is_valid(buf) then self:schedule_flush() end end, DIALOG_MS)
+    elseif not self.dialog then
+      self.dialog = true
+      if inserting and not self.dialog_insert then vim.cmd.stopinsert() end
+    end
+    if self.dialog_insert and current then self:goto_claude_cursor(win, rows, crow, ccol) end
+  end
+
+  if win and not self.dialog_insert then
     if rel and self.region then
       local row = self.region.start + math.min(rel[1], self.region.count - 1)
       local len = #(api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or '')
@@ -338,8 +367,37 @@ function Session:flush()
       end)
     end
   end
+  if inserting and self.region and not self.dialog_insert and not self:cursor_in_region(win) then
+    self:clamp(win)
+  end
   self:update_modifiable()
   self.rendering = false
+end
+
+--- Moves the cursor back into the prompt box (nearest edge). Insert mode never leaves
+--- it: backspacing over its start or arrowing past its edges would otherwise land on
+--- read-only lines where typing does nothing.
+function Session:clamp(win)
+  local c = api.nvim_win_get_cursor(win)
+  local first, last = self.region.start, self.region.start + math.max(self.region.count, 1) - 1
+  local row = math.min(math.max(c[1] - 1, first), last)
+  local line = api.nvim_buf_get_lines(self.buf, row, row + 1, false)[1] or ''
+  pcall(api.nvim_win_set_cursor, win, { row + 1, c[1] - 1 < first and 0 or #line })
+end
+
+function Session:goto_lkl(win)
+  local lines = self:region_lines()
+  local row, col = input.position(lines, math.min(self.lkl, input.len(table.concat(lines, '\n'))))
+  api.nvim_win_set_cursor(win, { self.region.start + row + 1, col })
+  self:update_modifiable()
+  return lines, row, col
+end
+
+--- Puts the cursor where Claude's own cursor is (a dialog's search field).
+function Session:goto_claude_cursor(win, rows, crow, ccol)
+  local line = rows[crow + 1]
+  local row = math.min(self.hist_n + crow + 1, api.nvim_buf_line_count(self.buf))
+  pcall(api.nvim_win_set_cursor, win, { row, line and (line.col_bytes[ccol] or #line.text) or 0 })
 end
 
 --- Whether Claude's own prompt is empty right now, read from its screen.
@@ -370,7 +428,9 @@ function Session:update_modifiable()
     vim.bo[self.buf].modifiable = false
     return
   end
-  vim.bo[self.buf].modifiable = self:cursor_in_region() ~= nil
+  -- While typing into a dialog the buffer must accept insert mode, but InsertCharPre
+  -- swallows every character, so nothing actually changes.
+  vim.bo[self.buf].modifiable = self.dialog_insert or self:cursor_in_region() ~= nil
 end
 
 function Session:region_lines()
@@ -459,8 +519,13 @@ function Session:sync()
 end
 
 function Session:on_cursor()
+  if self.rendering then return end
+  if self.region and not self.dialog_insert and api.nvim_get_mode().mode:find('^i')
+      and not self:cursor_in_region() then
+    self:clamp(api.nvim_get_current_win())
+  end
   self:update_modifiable()
-  if self.dirty_edit or self.rendering then return end
+  if self.dirty_edit then return end
   local rel, col = self:cursor_in_region()
   if not rel then return end
   local cur = input.offset(self:region_lines(), rel, col)
@@ -493,6 +558,24 @@ function Session:attach()
   self.augroup = api.nvim_create_augroup('neo-claude.' .. self.buf, { clear = true })
   api.nvim_create_autocmd({ 'CursorMoved', 'CursorMovedI' }, {
     group = self.augroup, buffer = self.buf, callback = function() self:on_cursor() end,
+  })
+  -- Typing into a dialog: each character goes to Claude instead of the buffer.
+  api.nvim_create_autocmd('InsertCharPre', {
+    group = self.augroup, buffer = self.buf, callback = function()
+      if not self.dialog_insert then return end
+      local c = vim.v.char
+      vim.v.char = ''
+      vim.schedule(function() self:send(c) end)
+    end,
+  })
+  api.nvim_create_autocmd('InsertLeave', {
+    group = self.augroup, buffer = self.buf, callback = function()
+      if self.dialog_insert then
+        self.dialog_insert = false
+        self:dialog_keys(false)
+        self:update_modifiable()
+      end
+    end,
   })
   api.nvim_create_autocmd('BufWinEnter', {
     group = self.augroup, buffer = self.buf,
@@ -541,60 +624,120 @@ local function open_url(url)
   vim.cmd.edit(vim.fn.fnameescape(path))
 end
 
---- Raw mode: every key goes straight to Claude. Used when Claude shows a dialog or
---- menu instead of the prompt box. Ends on `keys.raw_exit` or when the prompt box
---- comes back.
-function Session:raw()
-  local exit = vim.fn.keytrans(termcodes(self.opts.keys.raw_exit))
-  while not self.exited do
-    vim.cmd.redraw()
-    api.nvim_echo({ { '-- CLAUDE --', 'ModeMsg' } }, false, {})
-    local ok, c = pcall(vim.fn.getcharstr)
-    if not ok then break end
-    local nt = vim.fn.keytrans(c)
-    if nt == exit then break end
-    local bytes = keys.encode(nt)
-    if bytes then self:send(bytes, true) end
-    if vim.wait(80, function() return self.region ~= nil end, 10) then break end
-  end
-  api.nvim_echo({ { '' } }, false, {})
-end
-
+--- `a A i I o O`. In the prompt box from anywhere: jump to the last known position
+--- first. In a dialog: type into it (InsertCharPre forwards every character).
 function Session:enter_insert(key)
-  if not self.region then return self:raw() end
-  if not self:cursor_in_region() then
-    local lines = self:region_lines()
-    local row, col = input.position(lines, math.min(self.lkl, input.len(table.concat(lines, '\n'))))
-    if key == 'i' and col >= #lines[row + 1] and col > 0 then key = 'a' end
-    api.nvim_win_set_cursor(0, { self.region.start + row + 1, col })
+  local win = api.nvim_get_current_win()
+  if self.dialog or not self.region then
+    self.dialog_insert = true
+    self:dialog_keys(true)
     self:update_modifiable()
+    local rows, crow, ccol = {}, self.vt:cursor()
+    rows[crow + 1] = self.vt:row(crow)
+    self:goto_claude_cursor(win, rows, crow, ccol)
+    return api.nvim_feedkeys('i', 'ni', false)
+  end
+  if not self:cursor_in_region() then
+    local lines, row, col = self:goto_lkl(win)
+    if key == 'i' and col >= #lines[row + 1] and col > 0 then key = 'a' end
   end
   api.nvim_feedkeys(key, 'ni', false)
 end
 
+--- Ctrl chords while typing into a dialog (ctrl+a "all projects" in /resume, ...).
+--- Mapped only for that time, so insert mode in the prompt box keeps the user's own
+--- ctrl mappings. <C-h>, <C-i> and <C-m> are left alone: they are <BS>, <Tab> and
+--- <CR>, which have mappings of their own.
+function Session:dialog_keys(on)
+  local interrupt = self.opts.keys.interrupt and keys.encode(self.opts.keys.interrupt)
+  for b = 1, 26 do
+    local ch = string.char(96 + b)
+    local lhs = '<C-' .. ch .. '>'
+    if not ('him'):find(ch, 1, true) and string.char(b) ~= interrupt and not self.imap_keys[lhs] then
+      if on then
+        vim.keymap.set('i', lhs, function() self:send(string.char(b), true) end,
+          { buffer = self.buf, nowait = true, desc = 'neo-claude dialog' })
+      else
+        pcall(vim.keymap.del, 'i', lhs, { buffer = self.buf })
+      end
+    end
+  end
+end
+
 function Session:keymaps()
   local o = self.opts.keys
-  local function map(mode, lhs, fn)
-    vim.keymap.set(mode, lhs, fn, { buffer = self.buf, nowait = true, desc = 'neo-claude' })
+  local function map(mode, lhs, fn, expr)
+    vim.keymap.set(mode, lhs, fn, { buffer = self.buf, nowait = true, expr = expr, desc = 'neo-claude' })
   end
   local function fallback(lhs) api.nvim_feedkeys(termcodes(lhs), 'ni', false) end
+  local function at_start()
+    local rel, col = self:cursor_in_region()
+    return rel == 0 and col == 0
+  end
 
   for _, k in ipairs({ 'a', 'A', 'i', 'I', 'o', 'O' }) do
     map('n', k, function() self:enter_insert(k) end)
   end
+
+  -- Normal mode in a dialog: j/k move through the menu, as long as the cursor is on
+  -- Claude's screen (in the history above it they move as usual).
+  for lhs, bytes in pairs({ j = KEY_DOWN, k = KEY_UP, ['<Down>'] = KEY_DOWN, ['<Up>'] = KEY_UP }) do
+    map('n', lhs, function()
+      if not (self.dialog and api.nvim_win_get_cursor(0)[1] - 1 >= self.hist_n) then return lhs end
+      local n = vim.v.count1
+      vim.schedule(function() for _ = 1, n do self:send(bytes, true) end end)
+      return ''
+    end, true)
+  end
   if o.open_link then
     map('n', o.open_link, function()
       local url = self:link_under_cursor()
-      if url then open_url(url) else fallback(o.open_link) end
+      if url then open_url(url)
+      elseif self.dialog then self:send('\r', true)
+      else fallback(o.open_link) end
     end)
   end
+
+  -- Insert mode. `prompt` handles the key inside the prompt box and returns true when
+  -- it did; otherwise the key keeps its usual meaning. In a dialog every key here is
+  -- sent to Claude (`dialog` bytes, or the key itself).
+  local imaps = {
+    ['<BS>'] = { prompt = at_start }, -- nothing to delete before the start
+    ['<C-w>'] = { prompt = at_start },
+    ['<C-u>'] = { prompt = at_start },
+    ['<Up>'] = { prompt = function() -- first line: Claude's history, as in Claude
+      if self:cursor_in_region() ~= 0 then return false end
+      self:sync(); self:send(KEY_UP, true)
+      return true
+    end },
+    ['<Down>'] = { prompt = function()
+      if self:cursor_in_region() ~= self.region.count - 1 then return false end
+      self:sync(); self:send(KEY_DOWN, true)
+      return true
+    end },
+    ['<Left>'] = {}, ['<Right>'] = {}, ['<Del>'] = {}, ['<Home>'] = {}, ['<End>'] = {},
+  }
   if o.submit then
-    map('i', o.submit, function()
-      if not self:cursor_in_region() then return fallback(o.submit) end
-      self:sync()
-      self:send('\r', true)
+    imaps[o.submit] = { dialog = '\r', prompt = function() self:sync(); self:send('\r', true); return true end }
+  end
+  for _, lhs in ipairs(o.passthrough.i or {}) do
+    local bytes = keys.encode(config.insert_remap[lhs] or lhs)
+    if bytes then
+      imaps[lhs] = { dialog = bytes, prompt = function() self:sync(); self:send(bytes, true); return true end }
+    end
+  end
+  self.imap_keys = imaps
+  for lhs, h in pairs(imaps) do
+    local dialog = h.dialog or keys.encode(lhs)
+    map('i', lhs, function()
+      if self.dialog_insert then
+        if dialog then self:send(dialog, true) end
+      elseif not (h.prompt and self:cursor_in_region() and h.prompt()) then
+        fallback(lhs)
+      end
     end)
   end
+
   if o.interrupt then
     map({ 'n', 'i' }, o.interrupt, function() self:sync(); self:send('\27', true) end)
   end
@@ -602,16 +745,6 @@ function Session:keymaps()
   for _, lhs in ipairs(o.passthrough.n or {}) do
     local bytes = keys.encode(lhs)
     if bytes then map('n', lhs, function() self:send(bytes, true) end) end
-  end
-  for _, lhs in ipairs(o.passthrough.i or {}) do
-    local bytes = keys.encode(config.insert_remap[lhs] or lhs)
-    if bytes then
-      map('i', lhs, function()
-        if not self:cursor_in_region() then return fallback(lhs) end
-        self:sync()
-        self:send(bytes, true)
-      end)
-    end
   end
 end
 

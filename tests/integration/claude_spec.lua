@@ -87,6 +87,48 @@ return {
     feed('cc<Esc>')
     t.eq('', wait_prompt(''))
   end,
+  ['7a backspace at the start of the prompt stays in it'] = function(t)
+    setup(t)
+    feed('ia<BS><BS><BS>b<Esc>')
+    t.eq('b', wait_prompt('b'))
+    t.ok(session:cursor_in_region() ~= nil, 'cursor left the prompt box')
+    feed('cc<Esc>')
+    t.eq('', wait_prompt(''))
+  end,
+  ['7b dialogs take j/k and typing, and the prompt comes back after'] = function(t)
+    setup(t)
+    feed('i/resume<CR><Esc>')
+    t.ok(vim.wait(8000, function() return session.dialog end, 50), 'the /resume list never became a dialog')
+    local function screen_has(s)
+      for r = 0, session.vt.rows - 1 do
+        if session.vt:row(r).text:find(s, 1, true) then return r end
+      end
+    end
+    -- j moves the selection when the list has more than one entry (not on a fresh machine)
+    local entries = 0
+    for r = 0, session.vt.rows - 1 do
+      if session.vt:row(r).text:find(' ago', 1, true) then entries = entries + 1 end
+    end
+    local sel = screen_has('  ❯ ')
+    if sel and entries > 1 then
+      feed('j')
+      t.ok(vim.wait(3000, function() return screen_has('  ❯ ') ~= sel end, 50), 'j did not move the selection')
+      feed('k')
+      t.ok(vim.wait(3000, function() return screen_has('  ❯ ') == sel end, 50), 'k did not move it back')
+    end
+    feed('izq<Esc>')
+    t.ok(vim.wait(3000, function() return screen_has('zq') end, 50), 'typing did not reach the dialog search')
+    t.eq(false, session.dialog_insert)
+    -- Claude's Esc: clear the search, leave the search field, close the list
+    for _ = 1, 4 do
+      if session.region then break end
+      feed('<C-c>')
+      vim.wait(800, function() return session.region ~= nil end, 50)
+    end
+    t.ok(session.region ~= nil, 'the prompt box did not come back')
+    t.eq('', wait_prompt(''))
+    t.ok(vim.wait(2000, function() return session.shadow == '' end, 50), 'stale prompt: ' .. session.shadow)
+  end,
   ['8 links open with <CR>, and history is kept'] = function(t)
     setup(t)
     if vim.env.NEO_CLAUDE_LIVE ~= '1' then t.skip('set NEO_CLAUDE_LIVE=1 to let Claude answer') end
