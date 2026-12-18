@@ -21,4 +21,12 @@ return {
   ['does not hold back unrelated escapes'] = function(t)
     t.eq({ { text = '\27[1mbold' } }, osc8.new():feed('\27[1mbold'))
   end,
+  ['strips control characters from the url'] = function(t)
+    t.eq({ { url = 'https://x.y/ab' } }, osc8.new():feed('\27]8;;https://x.y/a\1b\27\\'))
+  end,
+  ['gives up on an oversized unterminated sequence'] = function(t)
+    local s, big = osc8.new(), '\27]8;;' .. ('x'):rep(5000)
+    t.eq({ { text = big } }, s:feed(big))
+    t.eq({ { text = 'after' } }, s:feed('after'))
+  end,
 }

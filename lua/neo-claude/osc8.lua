@@ -4,6 +4,8 @@ local M = {}
 M.__index = M
 
 local INTRO = '\27]8;'
+-- An unterminated link longer than this is not a link: hand it to the emulator as is.
+local MAX = 4096
 
 function M.new()
   return setmetatable({ pending = '' }, M)
@@ -32,11 +34,11 @@ function M:feed(data)
     local e, elen = bel, 1
     if st and (not bel or st < bel) then e, elen = st, 2 end
     if not e then
-      self.pending = data:sub(s)
+      if #data - s < MAX then self.pending = data:sub(s) else out[#out + 1] = { text = data:sub(s) } end
       return out
     end
-    -- OSC 8 ; params ; URI
-    out[#out + 1] = { url = data:sub(s + #INTRO, e - 1):match('^[^;]*;(.*)$') or '' }
+    -- OSC 8 ; params ; URI (control characters dropped)
+    out[#out + 1] = { url = (data:sub(s + #INTRO, e - 1):match('^[^;]*;(.*)$') or ''):gsub('%c', '') }
     pos = e + elen
   end
 end

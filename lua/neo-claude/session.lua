@@ -456,6 +456,19 @@ function Session:link_under_cursor()
   end
 end
 
+--- Opens a link target. Web and mail links go to the system opener; file links open
+--- in Neovim, so a link can never launch a local program; anything else is refused.
+local function open_url(url)
+  if url:find('^https?://') or url:find('^mailto:') then return vim.ui.open(url) end
+  local path = url:match('^file://[^/]*(/.*)$')
+  if not path then
+    return vim.notify('neo-claude: not opening ' .. url, vim.log.levels.WARN)
+  end
+  path = path:gsub('#.*$', ''):gsub('%%(%x%x)', function(h) return string.char(tonumber(h, 16)) end)
+  if #api.nvim_tabpage_list_wins(0) > 1 then vim.cmd.wincmd('p') else vim.cmd.vsplit() end
+  vim.cmd.edit(vim.fn.fnameescape(path))
+end
+
 --- Raw mode: every key goes straight to Claude. Used when Claude shows a dialog or
 --- menu instead of the prompt box. Ends on `keys.raw_exit` or when the prompt box
 --- comes back.
@@ -500,7 +513,7 @@ function Session:keymaps()
   if o.open_link then
     map('n', o.open_link, function()
       local url = self:link_under_cursor()
-      if url then vim.ui.open(url) else fallback(o.open_link) end
+      if url then open_url(url) else fallback(o.open_link) end
     end)
   end
   if o.submit then
