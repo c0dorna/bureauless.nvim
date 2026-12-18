@@ -68,4 +68,7 @@ return {
     t.eq({ 'abc\ndef', false }, { input.read_text({ 'abc', 'def' }, 10) })
     t.eq({ '123456789xyz', true }, { input.read_text({ '123456789', 'xyz' }, 10) })
   end,
+  ['plan: control characters are not typed as keys'] = function(t)
+    t.eq('a\tb\nc', input.plan('', 0, 'a\27\tb\nc\3', 7):gsub(K.newline, '\n'):gsub('\27%[[CD]', ''))
+  end,
 }

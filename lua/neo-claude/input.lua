@@ -93,7 +93,11 @@ end
 
 local function typed(chars, i, j)
   local t = {}
-  for k = i, j do t[#t + 1] = chars[k] == '\n' and M.KEY.newline or chars[k] end
+  -- Control characters would act as keys (ESC, ctrl chords), so only newline and tab survive.
+  for k = i, j do
+    local c = chars[k]
+    t[#t + 1] = c == '\n' and M.KEY.newline or (c == '\t' or not c:find('^[%z\1-\31\127]$')) and c or nil
+  end
   return table.concat(t)
 end
 
