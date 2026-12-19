@@ -12,6 +12,9 @@ M.defaults = {
   editor = true,
   --- Close the buffer when Claude ends by itself without an error, as after /exit.
   close_on_exit = true,
+  --- Refuse to quit Neovim, as for a file with changes, while Claude is replying, waits for
+  --- permission, or runs something in the background. `:qa!` quits anyway.
+  guard_quit = true,
   --- Called in each window that showed a closed session, as on_close(win, empty). The window
   --- is back on the buffer it had before; `empty` is true when there was none.
   on_close = nil,

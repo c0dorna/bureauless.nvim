@@ -158,4 +158,13 @@ return {
     t.eq({ [3] = 14 }, hints({ '╭───✕─╮', '│ esc today │', '│ enter · esc to close │', '╰─╯', rule, '❯ ', rule, ' ok' }))
     t.eq({}, hints({ 'chat', rule, '❯ esc to close', rule, '  press esc to go' }))
   end,
+  ['the footer tells whether Claude works'] = function(t)
+    local rule = ('─'):rep(40)
+    local function busy(...) return input.footer_busy({ 'esc to interrupt', rule, '❯ 2 shells', rule, ... }, 2) end
+    for _, row in ipairs({ ' ⏸ manual · esc to interrupt', ' ⏸ · 1 shell · ← for agents', ' ⏸ · 2 tasks · ↓ to manage' }) do
+      t.eq(true, busy(row), row)
+    end
+    t.eq(true, busy('  ● main', '  ◯ general-purpose  Do it  3s'))
+    t.eq(false, busy(' ⏸ manual mode on · ? for shortcuts', ' /tasks to see subagents'))
+  end,
 }

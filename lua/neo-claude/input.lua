@@ -99,6 +99,20 @@ function M.without_checks(text) return (text:gsub('✔', ''):gsub('☐', ''):gsu
 -- visible change when an option below gets taller.
 local TALL_HEAD = 10
 
+--- Whether the rows under the prompt box say that Claude is replying or has commands or
+--- agents in the background.
+--- @param last integer 0-based last row of the prompt box
+function M.footer_busy(rows, last)
+  for r = last + 2, #rows do
+    local row = rows[r]
+    if row:find('esc to interrupt', 1, true) or row:find('↓ to manage', 1, true) or row:find('%f[%w]%d+ shells?%f[%W]')
+        or row:find('^%s*◯ ') then
+      return true
+    end
+  end
+  return false
+end
+
 --- Screen rows where "esc to close" and the like is Claude's own key legend: the last
 --- paragraph, a row with nothing else, and the /diff panel. Text above them may be a command
 --- waiting for permission or an answer, which must be shown as it is.

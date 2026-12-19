@@ -72,7 +72,7 @@ Files that Claude hands to an editor (`/memory`, `/keybindings`) open in a split
 
 ## Closing
 
-Closing the window (`:q`) only hides the buffer, and Claude keeps running: `:b NeoClaude` brings it back. Quitting Neovim ends it, together with the reply and the commands it is running; `/resume` brings back the conversation, not those.
+Closing the window (`:q`) only hides the buffer, and Claude keeps running: `:b NeoClaude` brings it back. Quitting Neovim ends it, together with the reply and the commands it is running; `/resume` brings back the conversation, not those. So Neovim refuses `:qa` while Claude is replying, waits for permission or has something in the background, like it does for unsaved changes. `:qa!` quits anyway, and `guard_quit = false` turns this off.
 
 `:NeoClaudeClose` ends Claude, stops its background commands, removes the buffer and puts back the buffer the window showed before. `/exit` does the same, but Claude asks first when something still runs. The conversation is kept by Claude, for `/resume`. To do something else with the window, for example open the file explorer when there was nothing in it before:
 
@@ -90,6 +90,7 @@ require('neo-claude').setup({
   full_history = true,   -- keep the whole conversation in the buffer (see below)
   editor = true,         -- open files for $EDITOR in a split of this Neovim
   close_on_exit = true,  -- close the buffer after /exit
+  guard_quit = true,     -- no `:qa` while Claude works
   on_close = nil,        -- function(win, empty), see "Closing"
   env = {},
   keys = {

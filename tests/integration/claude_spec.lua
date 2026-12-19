@@ -502,11 +502,13 @@ return {
       else
         vim.wait(2500) -- Claude offers this after a moment
       end
+      t.eq(true, session:working())
       feed('i' .. key .. '<Esc>')
       t.ok(shows(i == 1 and 'answered early' or 'background', 8000), key .. ' did nothing')
       t.ok(vim.wait(8000, function() return not session.vt.title:find('◐', 1, true) end, 50), 'still busy')
       t.eq('', wait_prompt(''))
     end
+    t.eq(true, session:working(), 'a background command counts') -- `sleep 20` from just now
   end,
   ['9c panels opened by a command take keys at once'] = function(t)
     setup(t)

@@ -3,7 +3,7 @@
 -- only a Neovim with a user interface stays in insert mode between keys.
 local root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h')
 
--- Keys P, X, Y, S, Q, R, V, W, T and U come from the test and change the screen; they are not recorded.
+-- Keys P, N, X, Y, S, Q, R, V, W, T and U come from the test and change the screen; they are not recorded.
 local SCRIPT = [[
 stty raw -echo
 rule=$(printf '─%.0s' $(seq 80))
@@ -12,10 +12,11 @@ prompt() { draw "chat\r\n$rule\r\n❯ \r\n$rule\r\n  footer\033[3;3H\033[?25h"; 
 options() { draw "chat\r\n$rule\r\n $1\r\n\r\n❯ 1. Yes\r\n  2. No\r\n\r\nEsc to cancel\033[5;3H\033[?25l"; }
 search() { draw "chat\r\n$rule\r\n Search\r\n\r\n ⌕ \r\n\r\nEsc to cancel\033[5;4H\033[?25h"; }
 panel() { draw "$1\r\n\r\nfooter esc to close\033[1;3H\033[?25l"; }
+busy() { draw "chat\r\n$rule\r\n❯ \r\n$rule\r\n  mode · esc to interrupt\033[3;3H\033[?25h"; }
 prompt
 while IFS= read -rsn1 k; do
   case $k in
-    P) prompt ;; X) options 'First?' ;; Y) options 'Second?' ;; S) search ;;
+    P) prompt ;; N) busy ;; X) options 'First?' ;; Y) options 'Second?' ;; S) search ;;
     Q) options 'Ask  Color   Pets\r\n Color?' ;; R) options 'Ask  Color ✔  Pets\r\n Pets?' ;;
     V) options 'Bash command\r\n ls' ;; W) options 'Bash command\r\n rm (all) 2' ;;
     T) panel "chat\r\n$rule\r\n  Settings  Usage  Stats" ;; U) panel 'tall page' ;;
@@ -28,7 +29,7 @@ local function start(t)
   t.eq(nil, require('neo-claude.vterm').check()) -- or the second Neovim would stop at an error prompt
   local log = vim.fn.tempname()
   local ch = vim.fn.jobstart({ vim.v.progpath, '--embed', '--clean' }, { rpc = true })
-  local e = {}
+  local e = { ch = ch }
   local function rpc(...) return vim.rpcrequest(ch, ...) end
   function e.lua(code, ...) return rpc('nvim_exec_lua', code, { ... }) end
   function e.keys(k, ms) rpc('nvim_input', k); vim.wait(ms or 60) end
@@ -232,5 +233,27 @@ return {
     t.eq('<C-c> to cancel', e.lua('return vim.api.nvim_buf_get_lines(0, -2, -1, false)[1]'))
     e.lua("S.opts.keys.interrupt = false; S.live = {}; S:flush()")
     t.eq('Esc to cancel', e.lua('return vim.api.nvim_buf_get_lines(0, -2, -1, false)[1]'))
+  end),
+  ['Neovim does not quit while Claude works'] = with(function(t, e)
+    --- Runs a quit command. Returns the message line, after checking that nothing is left behind.
+    local function refused(cmd)
+      e.keys(':' .. cmd .. '<CR>', 300)
+      t.eq({ mode = 'n', blocking = false }, vim.fn.rpcrequest(e.ch, 'nvim_get_mode'), cmd)
+      t.eq({ false, 'nofile' }, e.lua('return { vim.bo[S.buf].modified, vim.bo[S.buf].buftype }'), cmd)
+      return e.lua("local l = '' for c = 1, 79 do l = l .. vim.fn.screenstring(20, c) end return vim.trim(l)")
+    end
+    local message = 'Claude is still working: :qa! stops it and quits'
+    e.screen('N')
+    for _, cmd in ipairs({ 'qa', 'q', 'wqa', 'x' }) do t.eq(message, refused(cmd), cmd) end
+    e.screen('V') -- a permission prompt during the reply
+    t.eq(message, refused('qa'))
+    e.lua('vim.cmd.vsplit()')
+    t.ok(refused('q') ~= message) -- only closes a window
+    t.eq(1, e.lua('return #vim.api.nvim_list_wins()'))
+    e.lua('vim.cmd.enew()') -- hidden sessions count too
+    t.eq(message, refused('qa'))
+    e.screen('P')
+    vim.fn.rpcnotify(e.ch, 'nvim_input', ':qa<CR>')
+    t.eq(0, vim.fn.jobwait({ e.ch }, 3000)[1])
   end),
 }

@@ -169,6 +169,48 @@ function Session:update_name()
   end)
 end
 
+-- Claude's window title starts with one of these while it works.
+local TITLE_BUSY = { ['◐'] = true, ['◑'] = true, ['◒'] = true, ['◓'] = true }
+
+--- Whether quitting now would cut something off. While a dialog hides Claude's footer, what
+--- it said last counts: a permission prompt is part of a reply.
+function Session:working()
+  return not self.exited and not self.destroyed
+    and (self.busy or TITLE_BUSY[self.vt.title:match('^[\194-\244][\128-\191]*')] or false)
+end
+
+local WORKING = 'Claude is still working: :qa! stops it and quits'
+
+--- Neovim does not quit while a buffer has unsaved changes, so this one claims to have some,
+--- only for as long as the quit command takes.
+function Session:guard_quit()
+  if not self:working() then return end
+  local alone = not vim.iter(api.nvim_list_bufs()):any(function(b)
+    return vim.bo[b].modified and (vim.bo[b].buftype == '' or vim.bo[b].buftype == 'acwrite')
+  end)
+  local bo, before = vim.bo[self.buf], vim.v.errmsg
+  bo.buftype, bo.modified, vim.v.errmsg = 'acwrite', true, ''
+  -- Neovim's message comes with a "Press ENTER" prompt. Nothing scheduled runs during that,
+  -- but a timer does. Messages about other unsaved buffers are left alone.
+  local timer = alone and uv.new_timer()
+  if timer then
+    timer:start(20, 0, function()
+      if api.nvim_get_mode().mode == 'r' then api.nvim_input('<CR>') end
+      timer:close()
+    end)
+  end
+  vim.schedule(function()
+    if not api.nvim_buf_is_valid(self.buf) then return end
+    bo.modified, bo.buftype = false, 'nofile'
+    if vim.v.errmsg == '' then
+      vim.v.errmsg = before
+    elseif alone then
+      vim.cmd.redraw()
+      api.nvim_echo({ { vim.fn.strcharpart(WORKING, 0, vim.v.echospace), 'WarningMsg' } }, false, {})
+    end
+  end)
+end
+
 function Session:size(win)
   local info = vim.fn.getwininfo(win)[1]
   return math.max(api.nvim_win_get_height(win), 5), math.max(api.nvim_win_get_width(win) - info.textoff, 20)
@@ -534,6 +576,10 @@ function Session:flush()
   local old = self.region
   if reg then
     self.no_region_since, self.ready = nil, true
+    if not reg.field then
+      -- the list of commands takes the footer's place
+      self.busy = input.footer_busy(texts, reg.last) or self.busy and self.shadow:find('^/') ~= nil
+    end
   elseif not self.exited then
     -- Keep the last frame until the prompt box is gone for good: a frame caught
     -- mid-redraw would make the prompt read-only under the user's fingers.
@@ -1126,6 +1172,14 @@ function Session:attach()
     group = self.augroup, callback = function() self:resize() end,
   })
   api.nvim_create_autocmd('ColorScheme', { group = self.augroup, callback = highlight.refresh })
+  if self.opts.guard_quit then
+    api.nvim_create_autocmd('QuitPre', { group = self.augroup, callback = function() self:guard_quit() end })
+    api.nvim_create_autocmd('BufWriteCmd', { -- `:wqa`: not written, so Neovim stays
+      group = self.augroup, buffer = self.buf, callback = function()
+        api.nvim_echo({ { WORKING } }, false, { err = true })
+      end,
+    })
+  end
   api.nvim_create_autocmd('BufWipeout', {
     group = self.augroup, buffer = self.buf, callback = function() self:destroy() end,
   })
