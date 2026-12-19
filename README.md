@@ -72,7 +72,7 @@ Files that Claude hands to an editor (`/memory`, `/keybindings`) open in a split
 
 ## Closing
 
-Closing the window (`:q`) only hides the buffer, and Claude keeps running: `:b NeoClaude` brings it back. Quitting Neovim ends it.
+Closing the window (`:q`) only hides the buffer, and Claude keeps running: `:b NeoClaude` brings it back. Quitting Neovim ends it, together with the reply and the commands it is running; `/resume` brings back the conversation, not those.
 
 `:NeoClaudeClose` ends Claude, stops its background commands, removes the buffer and puts back the buffer the window showed before. `/exit` does the same, but Claude asks first when something still runs. The conversation is kept by Claude, for `/resume`. To do something else with the window, for example open the file explorer when there was nothing in it before:
 
