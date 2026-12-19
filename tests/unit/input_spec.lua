@@ -64,6 +64,21 @@ return {
     local rows = { '──', '❯ x', '──' }
     t.eq(nil, input.find_region(rows, 1, 40))
   end,
+  ['find_region: the rule above the prompt box may carry the session title'] = function(t)
+    local rule = ('─'):rep(40)
+    for _, title in ipairs({ ' api ', ' a title that takes most of it ', ' 日本語 ' }) do
+      local top = ('─'):rep(39 - vim.fn.strdisplaywidth(title)) .. title .. '─'
+      t.eq({ first = 2, last = 2 }, input.find_region({ 'chat', top, '❯ hello', rule, '  status' }, 2, 40), title)
+    end
+    t.eq(nil, input.find_region({ '── note ──', '❯ x', rule }, 1, 40))
+    t.eq(nil, input.find_region({ '  ★ Note ' .. ('─'):rep(31), '❯ x', rule }, 1, 40))
+  end,
+  ['a dialog above the title rule is not a prompt box'] = function(t)
+    local rows = { ('─'):rep(40), '  Resume session', '  ⌕ zq', '  esc to clear', ('─'):rep(31) .. ' a title ─', '' }
+    t.eq(nil, input.find_region(rows, 2, 40))
+    t.eq('  Resume session', input.dialog_id(rows, 40))
+    t.eq(0, input.find_menu(rows, 40).top)
+  end,
   ['read_text: newline vs soft wrap'] = function(t)
     t.eq({ 'abc\ndef', false }, { input.read_text({ 'abc', 'def' }, 10) })
     t.eq({ '123456789xyz', true }, { input.read_text({ '123456789', 'xyz' }, 10) })

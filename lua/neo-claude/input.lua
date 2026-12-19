@@ -19,9 +19,17 @@ function M.len(s)
   return n
 end
 
-local function is_separator(text, cols)
+local function is_rule(text, cols)
   local n = M.len(text)
   return n >= math.max(10, math.floor(cols / 2)) and text:gsub('─', '') == ''
+end
+
+--- The rule above the prompt box of a named session holds its title ("───── title ─").
+--- It is also drawn on its own, below a dialog.
+local function is_title_rule(text, cols)
+  if not text:find('^─') then return false end
+  local label = text:gsub('─', '')
+  return text:find('─$') ~= nil and label:find('^ .* $') ~= nil and vim.fn.strdisplaywidth(text) >= cols - 1
 end
 
 --- Locates the prompt box: the rows between the two horizontal rules around the cursor.
@@ -32,29 +40,36 @@ end
 function M.find_region(rows, cursor_row, cols)
   local top, bottom
   for r = cursor_row - 1, 0, -1 do
-    if is_separator(rows[r + 1] or '', cols) then top = r; break end
+    local row = rows[r + 1] or ''
+    if is_rule(row, cols) or is_title_rule(row, cols) then top = r; break end
   end
   for r = cursor_row + 1, #rows - 1 do
-    if is_separator(rows[r + 1] or '', cols) then bottom = r; break end
+    if is_rule(rows[r + 1] or '', cols) then bottom = r; break end
   end
   if not top or not bottom or bottom - top < 2 then return nil end
   return { first = top + 1, last = bottom - 1 }
 end
 
---- Identity of the dialog on screen: the first non-blank row under the lowest
---- horizontal rule (its title, e.g. "Resume session", "Bash command"), digits
---- removed so counters like "(3 of 48)" do not change it.
+--- Row above the dialog on screen: the lowest horizontal rule with anything under it.
+--- Also returns the first non-blank row under it. Both 1-based.
+local function dialog_top(rows, cols)
+  local below
+  for r = #rows, 1, -1 do
+    if is_rule(rows[r], cols) or is_title_rule(rows[r], cols) then
+      if below then return r, below end
+    elseif rows[r]:find('%S') then
+      below = r
+    end
+  end
+end
+
+--- Identity of the dialog on screen: its first non-blank row (its title, e.g. "Resume
+--- session", "Bash command"), digits removed so counters like "(3 of 48)" do not change it.
 --- @param rows string[] screen row texts
 --- @return string?
 function M.dialog_id(rows, cols)
-  for r = #rows, 1, -1 do
-    if is_separator(rows[r], cols) then
-      for k = r + 1, #rows do
-        if rows[k]:find('%S') then return (rows[k]:gsub('%d', '')) end
-      end
-      return nil
-    end
-  end
+  local _, first = dialog_top(rows, cols)
+  return first and (rows[first]:gsub('%d', '')) or nil
 end
 
 --- Locates the free text field of a menu ("❯ 3. Type something else") around the cursor:
@@ -98,11 +113,9 @@ end
 --- `last` bound the numbered options, when it has any; `top` is the rule above it.
 --- @return { top: integer, sel: integer?, first: integer?, last: integer? }?
 function M.find_menu(rows, cols)
-  local top
-  for r = #rows, 1, -1 do
-    if is_separator(rows[r], cols) then top = r - 1; break end
-  end
+  local top = dialog_top(rows, cols)
   if not top then return nil end
+  top = top - 1
   local menu = { top = top }
   for r = top + 1, #rows - 1 do
     local row = rows[r + 1]

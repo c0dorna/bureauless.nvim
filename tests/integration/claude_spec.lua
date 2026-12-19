@@ -39,7 +39,7 @@ local function setup(t)
     'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CODE_ENTRYPOINT' }) do
     vim.env[k] = nil
   end
-  require('neo-claude').setup({ cmd = { 'claude', '--model', 'haiku' } })
+  require('neo-claude').setup({ cmd = { 'claude', '--model', 'haiku', '--name', 'a title' } })
   session = require('neo-claude').open()
   t.ok(vim.wait(20000, function() return session.region ~= nil end, 100), 'prompt box never appeared')
   vim.wait(500)

@@ -723,6 +723,7 @@ local function chunks(s, size)
   local n, i = 0, 1
   while i <= #s do
     local tok = s:match('^\27%[[%d;]*[%a~]', i) or s:match('^[%z\1-\127\194-\244][\128-\191]*', i)
+      or s:sub(i, i) -- a byte that is not valid UTF-8
     if n + #tok > size and n > 0 then
       out[#out + 1] = table.concat(cur)
       cur, n = {}, 0
