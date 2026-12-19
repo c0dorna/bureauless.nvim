@@ -71,7 +71,7 @@ function M.open(args)
   local opts = config.options
   args = vim.deepcopy(args or {})
   local self = setmetatable({
-    opts = opts, hist_n = 0, hist = {}, live = {}, pending_sb = {}, queue = {}, last_send = 0,
+    opts = opts, hist_n = 0, hist = {}, live = {}, name = '', pending_sb = {}, queue = {}, last_send = 0,
     fields = {}, saved = {}, region_key = 'prompt',
     shadow = '', claude_cur = 0, lkl = 0, guessed = false, dirty_edit = false, args = args,
   }, Session)
@@ -90,10 +90,7 @@ function M.open(args)
   -- receive the conversation.
   vim.b[self.buf].copilot_enabled = false
   vim.b[self.buf].airline_whitespace_checks = {} -- this is not a file to keep tidy
-  local n = 1
-  while not pcall(api.nvim_buf_set_name, self.buf, n == 1 and 'NeoClaude' or 'NeoClaude ' .. n) and n < 100 do
-    n = n + 1
-  end
+  self:set_name('NeoClaude')
   local win = api.nvim_get_current_win()
   api.nvim_win_set_buf(win, self.buf)
   self:setup_window(win)
@@ -133,6 +130,36 @@ function M.open(args)
   self:attach()
   self:keymaps()
   return self
+end
+
+--- Names the buffer, with a number added when another one has that name.
+function Session:set_name(name)
+  local old = api.nvim_buf_get_name(self.buf)
+  local n = 1
+  while not pcall(api.nvim_buf_set_name, self.buf, n == 1 and name or name .. ' ' .. n) and n < 100 do n = n + 1 end
+  -- Neovim keeps the old name as an empty, unlisted buffer
+  if old == '' then return end
+  for _, b in ipairs(api.nvim_list_bufs()) do
+    if b ~= self.buf and api.nvim_buf_get_name(b) == old and not api.nvim_buf_is_loaded(b) then
+      pcall(api.nvim_buf_delete, b, { force = true })
+    end
+  end
+end
+
+--- Shows the session's name in the buffer's. Claude puts it in the window title, after a
+--- symbol for its state.
+function Session:update_name()
+  if self.vt.title == self.title then return end
+  self.title = self.vt.title
+  local name = self.title:gsub('^[\194-\244][\128-\191]* ', ''):gsub('/', '-')
+  name = name == 'Claude Code' and '' or vim.trim(name)
+  if name == self.name then return end
+  self.name = name
+  vim.schedule(function()
+    if self.destroyed or not api.nvim_buf_is_valid(self.buf) then return end
+    self:set_name(name == '' and 'NeoClaude' or 'NeoClaude | ' .. name)
+    if #api.nvim_list_uis() > 0 then vim.cmd.redrawstatus() end -- crashes without a screen
+  end)
 end
 
 function Session:size(win)
@@ -438,6 +465,7 @@ function Session:flush()
     return
   end
   self.flushed_at = uv.now()
+  self:update_name()
   local buf, vt = self.buf, self.vt
   local rows, texts = {}, {}
   for r = 0, vt.rows - 1 do
@@ -1229,6 +1257,13 @@ function Session:keymaps()
       imaps[lhs] = { dialog = bytes, prompt = function() self:sync(); self:send(bytes, true); return true end }
     end
   end
+  if o.delete_to_end then
+    imaps[o.delete_to_end] = { dialog = '\11', prompt = function()
+      local c, line = api.nvim_win_get_cursor(0), api.nvim_get_current_line()
+      api.nvim_buf_set_text(self.buf, c[1] - 1, c[2], c[1] - 1, #line, {})
+      return true
+    end }
+  end
   for _, lhs in ipairs(o.newline or {}) do
     imaps[lhs] = { dialog = '\n', prompt = function() fallback('<CR>'); return true end }
   end
@@ -1257,13 +1292,6 @@ function Session:keymaps()
   end
   self:update_modifiable()
 end
-  if o.delete_to_end then
-    imaps[o.delete_to_end] = { dialog = '\11', prompt = function()
-      local c, line = api.nvim_win_get_cursor(0), api.nvim_get_current_line()
-      api.nvim_buf_set_text(self.buf, c[1] - 1, c[2], c[1] - 1, #line, {})
-      return true
-    end }
-  end
 
 M.Session = Session
 return M

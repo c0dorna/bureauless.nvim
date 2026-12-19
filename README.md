@@ -39,6 +39,8 @@ There are only Neovim's own modes. Normal mode moves around, insert mode talks t
 | Question, permission prompt, menu | The same; nothing is picked by accident | Arrow keys pick an option, `<CR>` confirms |
 | ...with a text field in focus | The same, and the field can be edited like any text | Types into the field; `<Up>` and `<Down>` at its edges go to the other options |
 
+The buffer is named after the session, `NeoClaude | <session name>`, so the statusline shows it.
+
 The plugin never changes the mode: when Claude opens or closes a dialog, you stay in the one you are in.
 
 | Mode | Key | Action |
@@ -49,9 +51,9 @@ The plugin never changes the mode: when Claude opens or closes a dialog, you sta
 | insert | `<Up>` `<Down>` | Move in the prompt; on its first or last line, recall Claude's prompt history. In a dialog, pick an option |
 | normal, insert | `<C-c>` | Interrupt Claude, close a dialog |
 | normal, insert | `<S-Tab>` `<M-p>` `<M-t>` | Passed to Claude (mode cycle, model picker, thinking). In a dialog only from insert mode |
+| insert | `<M-Del>` | Delete to the end of the line |
 | insert | `<Tab>` | Passed to Claude (completion) |
 
-| insert | `<M-Del>` | Delete to the end of the line |
 In a dialog, other keys typed in insert mode go to Claude too: option numbers, `<Space>` to toggle, ctrl chords, the text of a search field such as the one in `/resume`. Without a text field the cursor is hidden (needs `termguicolors`), and `j`, `k`, `<C-n>` and `<C-p>` do nothing, since Claude would take them for arrow keys.
 
 When a dialog comes up while you are typing, it ignores your keys until you pause for a moment, so that they cannot answer a question you have not read.
@@ -69,9 +71,9 @@ require('neo-claude').setup({
     open_link = '<CR>',
     submit = '<CR>',
     newline = { '<C-j>', '<M-CR>', '<S-CR>', '<C-CR>' },
+    delete_to_end = '<M-Del>',
     interrupt = '<C-c>',
     esc_interrupts = false, -- also interrupt with <Esc> in normal mode
-    delete_to_end = '<M-Del>',
     passthrough = {
       n = { '<S-Tab>', '<M-p>', '<M-t>' },
       i = { '<S-Tab>', '<M-p>', '<M-t>', '<Tab>' },
