@@ -56,7 +56,7 @@ The plugin never changes the mode: when Claude opens or closes a dialog, you sta
 | insert | `<C-Left>` `<C-Right>` | Move by word as Claude does, forward to the end of the word. Also with Alt, and `<M-b>` `<M-f>` |
 | insert | `<M-BS>` `<M-d>` | Delete back to the start of the word, or on to its end |
 | insert | `<Tab>` | Passed to Claude (completion) |
-| insert | `<C-_>` | Undo the last edit of the prompt |
+| insert | `<C-_>` `<C-S-->` | Undo the last edit of the prompt |
 | insert | `<C-s>` | Put the draft aside; on an empty prompt, bring it back |
 | insert | `<C-b>` | Move the running command or agent to the background |
 | insert | `<C-t>` | Show or hide Claude's task list |
@@ -111,7 +111,7 @@ require('neo-claude').setup({
       i = { '<S-Tab>', '<M-p>', '<M-t>', '<Tab>' },
     },
     shortcuts = {            -- insert mode: key = what Claude gets
-      ['<C-_>'] = '<C-_>', ['<C-s>'] = '<C-s>', ['<C-b>'] = '<C-b>', ['<C-t>'] = '<C-t>',
+      ['<C-_>'] = '<C-_>', ['<C-S-->'] = '<C-_>', ['<C-s>'] = '<C-s>', ['<C-b>'] = '<C-b>', ['<C-t>'] = '<C-t>',
       ['<M-v>'] = '<C-v>', ['<M-s>'] = '<C-x><C-s>', ['<M-r>'] = '<C-r>',
     },
   },
