@@ -190,24 +190,27 @@ function Session:guard_quit()
   end)
   local bo, before = vim.bo[self.buf], vim.v.errmsg
   bo.buftype, bo.modified, vim.v.errmsg = 'acwrite', true, ''
-  -- Neovim's message comes with a "Press ENTER" prompt. Nothing scheduled runs during that,
-  -- but a timer does. Messages about other unsaved buffers are left alone.
-  local timer = alone and uv.new_timer()
-  if timer then
-    timer:start(20, 0, function()
-      if api.nvim_get_mode().mode == 'r' then api.nvim_input('<CR>') end
-      timer:close()
-    end)
-  end
   vim.schedule(function()
-    if not api.nvim_buf_is_valid(self.buf) then return end
-    bo.modified, bo.buftype = false, 'nofile'
-    if vim.v.errmsg == '' then
+    if api.nvim_buf_is_valid(self.buf) then bo.modified, bo.buftype = false, 'nofile' end
+  end)
+  local function explain()
+    if vim.v.errmsg == '' then -- not refused: it only closed a window
       vim.v.errmsg = before
     elseif alone then
       vim.cmd.redraw()
       api.nvim_echo({ { vim.fn.strcharpart(WORKING, 0, vim.v.echospace), 'WarningMsg' } }, false, {})
     end
+  end
+  -- Neovim's message comes with a "Press ENTER" prompt, which would also wipe ours. A timer
+  -- can answer it. Messages about other unsaved buffers are left alone.
+  local timer = assert(uv.new_timer())
+  timer:start(20, 20, function()
+    if api.nvim_get_mode().mode == 'r' then
+      if alone then api.nvim_input('<CR>') end
+      return
+    end
+    timer:close()
+    vim.schedule(explain)
   end)
 end
 

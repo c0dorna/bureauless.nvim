@@ -252,6 +252,13 @@ return {
     t.eq(1, e.lua('return #vim.api.nvim_list_wins()'))
     e.lua('vim.cmd.enew()') -- hidden sessions count too
     t.eq(message, refused('qa'))
+    -- Neovim's own message about another unsaved buffer stays until it is read
+    e.lua('OTHER = vim.api.nvim_create_buf(true, false) vim.bo[OTHER].modified = true')
+    e.keys(':qa<CR>', 300)
+    t.eq('r', vim.fn.rpcrequest(e.ch, 'nvim_get_mode').mode)
+    e.keys('<CR>', 200)
+    e.lua('vim.bo[OTHER].modified = false')
+    t.eq({ false, 'nofile' }, e.lua('return { vim.bo[S.buf].modified, vim.bo[S.buf].buftype }'))
     e.screen('P')
     vim.fn.rpcnotify(e.ch, 'nvim_input', ':qa<CR>')
     t.eq(0, vim.fn.jobwait({ e.ch }, 3000)[1])
