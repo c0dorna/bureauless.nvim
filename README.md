@@ -46,11 +46,13 @@ When Claude shows a dialog or menu instead of the prompt box (permission prompts
 
 | Mode | Key | Action |
 |---|---|---|
-| normal | `j` `k` `<Down>` `<Up>` | Move through the menu (only on Claude's screen; in the history above it they move the cursor as usual) |
+| normal | `j` `k` `<Down>` `<Up>` | Move through the menu while the cursor is on its options; elsewhere, and up from the first option, they move the cursor as usual |
 | normal | `<CR>` | Select |
-| normal | `a` `i`... | Type into the dialog (its search field, numbered choices): characters, arrows, `<BS>`, `<CR>` and ctrl chords go to Claude |
+| normal | `a` `i`... | Type into the dialog (a search field, numbered choices): characters, arrows, `<BS>`, `<CR>` and ctrl chords go to Claude |
 | insert | your usual way out (`<Esc>`, `jk`...) | Back to normal mode in the dialog |
 | normal, insert | `<C-c>` | Esc for Claude: clears the search, then closes the dialog |
+
+A free text option that is selected ("Type something else" in a question) is edited like the prompt box: motions, operators, registers and insert mode mappings all work in it. `<CR>` in insert mode sends the answer.
 
 When the dialog closes while you type into it, you continue in the prompt box.
 

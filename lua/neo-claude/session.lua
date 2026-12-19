@@ -11,7 +11,9 @@
 --
 -- When Claude replaces the prompt box with a dialog or menu (permission prompts,
 -- /resume, /model), the session is in "dialog" state: normal-mode j/k/<CR> drive the
--- menu, and insert mode types into it (its search field) instead of the buffer.
+-- menu. A free text option that has the focus becomes the editable region, exactly like
+-- the prompt box. Anywhere else in a dialog, insert mode sends each key to Claude (the
+-- search field of /resume, say) instead of changing the buffer.
 local config = require('neo-claude.config')
 local vterm = require('neo-claude.vterm')
 local input = require('neo-claude.input')
@@ -63,6 +65,7 @@ function M.open(args)
   args = vim.deepcopy(args or {})
   local self = setmetatable({
     opts = opts, hist_n = 0, hist = {}, live = {}, pending_sb = {}, queue = {}, last_send = 0,
+    fields = {}, saved = {}, region_key = 'prompt',
     shadow = '', claude_cur = 0, lkl = 0, guessed = false, dirty_edit = false, args = args,
   }, Session)
   -- A known session id lets :NeoClaudeReload reopen the same conversation.
@@ -230,7 +233,12 @@ function Session:paint(row, line)
   end
   if line.prefix then
     api.nvim_buf_set_extmark(self.buf, ns_prefix, row, 0, {
-      virt_text = { line.prefix }, virt_text_pos = 'inline', right_gravity = false,
+      virt_text = line.prefix, virt_text_pos = 'inline', right_gravity = false,
+    })
+  end
+  if line.placeholder then
+    api.nvim_buf_set_extmark(self.buf, ns_prefix, row, 0, {
+      virt_text = { { line.placeholder, 'Comment' } }, virt_text_pos = 'eol',
     })
   end
 end
@@ -239,10 +247,72 @@ local function clear(buf, first, last)
   for _, ns in ipairs({ ns_hl, ns_link, ns_prefix }) do api.nvim_buf_clear_namespace(buf, ns, first, last) end
 end
 
---- Strips the prompt prefix columns from a screen row.
-local function strip(line)
-  local b = line.col_bytes[PREFIX_COLS] or #line.text
+--- Strips the prefix columns of the prompt box or field from a screen row.
+local function strip(line, prefix)
+  local b = line.col_bytes[prefix] or #line.text
   return line.text:sub(b + 1)
+end
+
+--- What is editable on Claude's screen: the prompt box, or the focused free text option
+--- of a dialog. An option only counts once it was seen empty with the cursor at its
+--- start: some have a label Claude types after, which cannot be edited.
+function Session:locate(texts, crow, ccol)
+  local vt = self.vt
+  local reg = input.find_region(texts, crow, vt.cols)
+  if reg then
+    reg.prefix, reg.key = PREFIX_COLS, 'prompt'
+    return reg
+  end
+  if not (self.dialog and vt.cursor_visible) then return nil end
+  local id = input.dialog_id(texts, vt.cols)
+  if not id then return nil end
+  local name = id:gsub('✔', ''):gsub('%s+', ' ')
+  local known = self.fields[name] or {}
+  reg = input.find_field(texts, crow, ccol, known)
+  if not reg then return nil end
+  if not known[reg.num] then
+    local empty = crow == reg.first and ccol == reg.prefix and (vt:cell_dim(crow, ccol)
+      or not vim.fn.strcharpart(texts[crow + 1], reg.prefix):find('%S'))
+    if not empty then return nil end
+    known[reg.num] = reg.prefix
+    self.fields[name] = known
+  end
+  reg.field, reg.id, reg.key = true, id, name .. reg.num
+  return reg
+end
+
+--- Text and cursor of the prompt box or field as Claude's screen shows them.
+function Session:read_screen(reg, rows, crow, ccol)
+  local stripped = {}
+  for r = reg.first, reg.last do stripped[#stripped + 1] = strip(rows[r + 1], reg.prefix) end
+  if self.vt:cell_dim(reg.first, reg.prefix) then return '', false, '' end -- dim placeholder
+  local text, guessed = input.read_text(stripped, self.vt.cols - reg.prefix)
+  if crow < reg.first or crow > reg.last then return text, guessed, nil end
+  local before = vim.list_slice(stripped, 1, crow - reg.first)
+  local line = rows[crow + 1]
+  local from, to = line.col_bytes[reg.prefix] or #line.text, line.col_bytes[ccol] or #line.text
+  before[#before + 1] = line.text:sub(from + 1, to)
+    .. (' '):rep(ccol - math.max(vim.fn.strdisplaywidth(line.text), reg.prefix))
+  return text, guessed, table.concat(before, '\n')
+end
+
+--- Makes the prompt box or a dialog field the text being edited. Each keeps its own copy.
+function Session:switch_region(reg, rows, crow, ccol)
+  if self.region_key then
+    self.saved[self.region_key] = { self.shadow, self.claude_cur, self.lkl, self.guessed }
+  end
+  self.region_key = reg and reg.key or nil
+  self.seen, self.submitted = nil, nil
+  if not reg then return end
+  local saved = self.saved[reg.key]
+  if saved then self.shadow, self.claude_cur, self.lkl, self.guessed = unpack(saved) end
+  if not reg.field then return end
+  local text, guessed, before = self:read_screen(reg, rows, crow, ccol)
+  if not saved or text:gsub('%s', '') ~= self.shadow:gsub('%s', '') then
+    self.shadow, self.guessed = text, guessed
+  end
+  self.claude_cur = input.screen_cursor(self.shadow, saved and self.claude_cur, before or text)
+  self.lkl, self.stale, self.dirty_edit = self.claude_cur, false, false
 end
 
 --- Looks again later: Claude may not draw anything more by itself.
@@ -259,26 +329,14 @@ function Session:read_back(reg, rows, crow, ccol)
   local now = uv.now()
   local idle = now - self.last_send
   if idle < SETTLE_MS then return self:recheck(SETTLE_MS - idle + 10) end
-  local stripped = {}
-  for r = reg.first, reg.last do stripped[#stripped + 1] = strip(rows[r + 1]) end
-  local text, guessed
-  if self.vt:cell_dim(reg.first, PREFIX_COLS) then
-    text, guessed = '', false -- dim placeholder ("Try ...") means an empty prompt
-  else
-    text, guessed = input.read_text(stripped, self.vt.cols - PREFIX_COLS)
-  end
+  local text, guessed, before = self:read_screen(reg, rows, crow, ccol)
   local squeezed = text:gsub('%s', '')
   local same = squeezed == self.shadow:gsub('%s', '')
   local cur = self.claude_cur
   if text == '' then
     cur = same and cur or 0
-  elseif crow >= reg.first and crow <= reg.last then
-    local before = vim.list_slice(stripped, 1, crow - reg.first)
-    local line = rows[crow + 1]
-    local from, to = line.col_bytes[PREFIX_COLS] or #line.text, line.col_bytes[ccol] or #line.text
-    before[#before + 1] = line.text:sub(from + 1, to)
-      .. (' '):rep(ccol - math.max(vim.fn.strdisplaywidth(line.text), PREFIX_COLS))
-    cur = input.screen_cursor(same and self.shadow or text, same and cur or nil, table.concat(before, '\n'))
+  elseif before then
+    cur = input.screen_cursor(same and self.shadow or text, same and cur or nil, before)
   end
   if same and cur == self.claude_cur then
     self.stale, self.seen = false, nil
@@ -311,14 +369,17 @@ function Session:flush()
     texts[r + 1] = rows[r + 1].text
   end
   local crow, ccol = vt:cursor()
-  local reg = input.find_region(texts, crow, vt.cols)
+  local reg = self:locate(texts, crow, ccol)
+  local old = self.region
   if reg then
     self.no_region_since = nil
   elseif not self.exited then
     -- Keep the last frame until the prompt box is gone for good: a frame caught
     -- mid-redraw would make the prompt read-only under the user's fingers.
     self.no_region_since = self.no_region_since or uv.now()
-    if self.region and uv.now() - self.no_region_since < DIALOG_MS and #self.live > 0 then return self:recheck(DIALOG_MS / 3) end
+    if old and not old.field and uv.now() - self.no_region_since < DIALOG_MS and #self.live > 0 then
+      return self:recheck(DIALOG_MS / 3)
+    end
   end
 
   local win = self:win()
@@ -360,30 +421,51 @@ function Session:flush()
     self.pending_sb = {}
   end
 
+  -- The prompt box keeps its place while a dialog hides it; a field is read anew.
+  if (reg and reg.key ~= self.region_key) or (not reg and old and old.field) then
+    self:switch_region(reg, rows, crow, ccol)
+  end
   if reg then self:read_back(reg, rows, crow, ccol) end
+  local menu = not reg and self.dialog or reg and reg.field
+  menu = menu and input.find_menu(texts, vt.cols) or nil
+  local live_row = {} -- screen row to index in `live`
 
   local live, region_start, region_count = {}, nil, 0
   local last = #rows
   while last > 0 and rows[last].text == '' and not (reg and last - 1 <= reg.last) do last = last - 1 end
   local r = 0
   while r < last do
+    live_row[r] = #live
     if reg and r == reg.first then
       region_start = #live
       local first_row = rows[r + 1]
-      local pb = first_row.col_bytes[PREFIX_COLS] or 0
-      local prefix_group
+      local pb = first_row.col_bytes[reg.prefix] or #first_row.text
+      local head, at = {}, 0
       for _, run in ipairs(first_row.runs) do
-        if run[1] == 0 then prefix_group = highlight.group(run[3]); break end
+        if run[1] >= pb then break end
+        if run[1] > at then head[#head + 1] = { first_row.text:sub(at + 1, run[1]), 'Normal' } end
+        at = math.min(run[2], pb)
+        head[#head + 1] = { first_row.text:sub(run[1] + 1, at), highlight.group(run[3]) or 'Normal' }
       end
+      if at < pb then head[#head + 1] = { first_row.text:sub(at + 1, pb), 'Normal' } end
+      local width = vim.fn.strdisplaywidth(first_row.text:sub(1, pb))
+      if width < reg.prefix then head[#head + 1] = { (' '):rep(reg.prefix - width), 'Normal' } end
       local plines = vim.split(self.shadow, '\n', { plain = true })
       region_count = #plines
+      local placeholder = reg.field and self.shadow == '' and vt:cell_dim(reg.first, reg.prefix)
+        and strip(first_row, reg.prefix) or nil
       for i, l in ipairs(plines) do
-        local prefix = i == 1 and { first_row.text:sub(1, pb), prefix_group or 'Normal' } or { (' '):rep(PREFIX_COLS) }
-        live[#live + 1] = { text = l, prefix = prefix, sig = 'P' .. prefix[1] .. '\0' .. l }
+        local prefix = i == 1 and head or { { (' '):rep(reg.prefix), 'Normal' } }
+        live[#live + 1] = { text = l, prefix = prefix, placeholder = placeholder,
+          sig = 'P' .. vim.inspect(prefix) .. (placeholder or '') .. '\0' .. l }
       end
       r = reg.last + 1
     else
       local line = rows[r + 1]
+      if r == crow and self.dialog and vt.cursor_visible then
+        -- blanks typed at the end of a search field, so the cursor has where to stand
+        line.text = line.text .. (' '):rep(ccol - vim.fn.strdisplaywidth(line.text))
+      end
       line.sig = line_sig(line)
       live[#live + 1] = line
       r = r + 1
@@ -409,11 +491,27 @@ function Session:flush()
     for i, line in ipairs(live) do self:paint(h + i - 1, line) end
   end
   self.live = live
-  self.region = region_start and { start = h + region_start, count = region_count } or nil
+  self.region = region_start and { start = h + region_start, count = region_count,
+    field = reg.field, key = reg.key, id = reg.id } or nil
+  self.menu = menu and { top = live_row[menu.top], sel = live_row[menu.sel or -1], first = live_row[menu.first or -1],
+    last = live_row[menu.last or -1] or #live } or nil
   local current = win and win == api.nvim_get_current_win()
 
+  if inserting and old and old.field and not self.dialog_insert and (self.region or {}).key ~= old.key then
+    -- The field being typed in is gone. After <Up>/<Down> the menu around it has the
+    -- focus and arrows go on working there; otherwise keys must not reach what came next.
+    if not self.region and self.left_field and input.dialog_id(texts, vt.cols) == old.id then
+      self.dialog_insert, self.insert_dialog = true, old.id
+      self:dialog_keys(true)
+    elseif not self.region or self.region.field then
+      inserting = false
+      vim.cmd.stopinsert()
+    end
+  end
+  if not self.region then self.left_field = false end
+
   if self.region then
-    self.dialog = false
+    self.dialog = self.region.field or false
     if self.dialog_insert then
       -- The dialog closed while typing into it: carry on in the prompt box.
       self.dialog_insert, rel = false, nil
@@ -426,6 +524,7 @@ function Session:flush()
       vim.defer_fn(function() if api.nvim_buf_is_valid(buf) then self:schedule_flush() end end, DIALOG_MS)
     elseif not self.dialog then
       self.dialog = true
+      self:schedule_flush() -- it may open with a text field in focus
       if inserting and not self.dialog_insert then vim.cmd.stopinsert() end
     end
     if self.dialog_insert and input.dialog_id(texts, vt.cols) ~= self.insert_dialog then
@@ -444,6 +543,19 @@ function Session:flush()
       local row = self.region.start + math.min(rel[1], self.region.count - 1)
       local len = #(api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or '')
       pcall(api.nvim_win_set_cursor, win, { row + 1, math.min(rel[2], len) })
+    end
+  end
+  -- In a dialog the cursor goes along with the selection, unless it is up in the history.
+  local sel = self.menu and self.menu.sel
+  if sel ~= self.last_sel then
+    self.last_sel = sel
+    if sel and win and not inserting and not self.dialog_insert and api.nvim_win_get_cursor(win)[1] > h then
+      if self.region then
+        self:goto_lkl(win)
+      else
+        local text = self.live[sel + 1].text
+        pcall(api.nvim_win_set_cursor, win, { h + sel + 1, (text:find('%S') or 1) - 1 })
+      end
     end
   end
   for _, w in ipairs(vim.fn.win_findbuf(buf)) do
@@ -484,19 +596,24 @@ function Session:goto_claude_cursor(win, rows, crow, ccol)
   local line = rows[crow + 1]
   local row = math.min(self.hist_n + crow + 1, api.nvim_buf_line_count(self.buf))
   pcall(api.nvim_win_set_cursor, win, { row, line and (line.col_bytes[ccol] or #line.text) or 0 })
+  self.expect_cursor = api.nvim_win_get_cursor(win)
 end
 
---- Whether Claude's own prompt is empty right now, read from its screen.
-function Session:claude_prompt_empty()
-  local vt, texts = self.vt, {}
-  for r = 0, vt.rows - 1 do texts[r + 1] = vt:row(r).text end
-  local reg = input.find_region(texts, (vt:cursor()), vt.cols)
-  if not reg then return false end
-  if vt:cell_dim(reg.first, PREFIX_COLS) then return true end
-  for r = reg.first, reg.last do
-    if vim.fn.strcharpart(texts[r + 1], PREFIX_COLS):find('%S') then return false end
+--- Text in the prompt box or field right now on Claude's screen, if there is one.
+function Session:screen_text()
+  local vt, rows, texts = self.vt, {}, {}
+  for r = 0, vt.rows - 1 do
+    rows[r + 1] = vt:row(r)
+    texts[r + 1] = rows[r + 1].text
   end
-  return true
+  local crow, ccol = vt:cursor()
+  local reg = self:locate(texts, crow, ccol)
+  return reg and (self:read_screen(reg, rows, crow, ccol))
+end
+
+function Session:claude_prompt_empty()
+  local text = self:screen_text()
+  return text ~= nil and not text:find('%S')
 end
 
 -- Prompt box editing ---------------------------------------------------------------
@@ -618,8 +735,23 @@ function Session:sync()
   self:send(k)
 end
 
+--- Something moved the cursor while typing into a dialog, such as an auto-pairs plugin
+--- stepping back between the brackets: move Claude's cursor as far.
+function Session:follow_cursor()
+  local c, e = api.nvim_win_get_cursor(0), self.expect_cursor
+  if not (e and self.vt.cursor_visible and c[1] == e[1] and c[2] ~= e[2]) then return end
+  local line = api.nvim_get_current_line()
+  local n = input.len(line:sub(1, c[2])) - input.len(line:sub(1, e[2]))
+  self.expect_cursor = c
+  vim.schedule(function() self:send((n < 0 and input.KEY.left or input.KEY.right):rep(math.abs(n))) end)
+end
+
 function Session:on_cursor()
   if self.rendering then return end
+  if self.dialog_insert then
+    self:follow_cursor()
+    return
+  end
   if self.region and not self.dialog_insert and api.nvim_get_mode().mode:find('^i')
       and not self:cursor_in_region() then
     self:clamp(api.nvim_get_current_win())
@@ -670,6 +802,7 @@ function Session:attach()
   api.nvim_create_autocmd('InsertCharPre', {
     group = self.augroup, buffer = self.buf, callback = function()
       if not self.dialog_insert then return end
+      self:follow_cursor() -- a step made since the last character comes first
       local c = vim.v.char
       vim.v.char = ''
       vim.schedule(function() self:send(c) end)
@@ -749,7 +882,7 @@ function Session:enter_insert(key)
     -- The prompt box just disappeared: wait to see whether a dialog really took over.
     vim.wait(DIALOG_MS * 2, function() return self.region ~= nil or self.dialog end, 10)
   end
-  if self.dialog then
+  if self.dialog and not self.region then
     local texts = {}
     for r = 0, self.vt.rows - 1 do texts[r + 1] = self.vt:row(r).text end
     self.insert_dialog = input.dialog_id(texts, self.vt.cols)
@@ -845,6 +978,10 @@ end
 --- typed next is a new prompt even if Claude is slow to redraw.
 function Session:submit()
   self:sync()
+  if self.region.field then
+    self.left_field = false
+    return self:send('\r', true)
+  end
   local lines = self:region_lines()
   local rel, col = self:cursor_in_region()
   local before = rel and lines[rel + 1]:sub(1, col) or ''
@@ -855,6 +992,18 @@ function Session:submit()
   self.submitted = self.shadow:gsub('%s', '')
   self.shadow, self.claude_cur, self.lkl, self.guessed = '', 0, 0, false
   self:flush()
+end
+
+--- Whether j (`down`) or k at the cursor should move the dialog's selection rather than
+--- the cursor. Off the options, and up from the first one, the cursor moves freely.
+function Session:on_menu(down)
+  if not self.dialog then return false end
+  local rel = self.region and self:cursor_in_region()
+  if rel then return rel == (down and self.region.count - 1 or 0) end
+  local row, m = api.nvim_win_get_cursor(0)[1] - 1 - self.hist_n, self.menu
+  if not m then return row >= 0 end
+  if not m.first then return row >= m.top end
+  return row >= m.first and row <= m.last and (down or m.sel ~= m.first)
 end
 
 function Session:keymaps()
@@ -877,11 +1026,10 @@ function Session:keymaps()
   -- Looking up the word under the cursor has nothing to look in here.
   map({ 'n', 'x' }, 'K', function() end)
 
-  -- Normal mode in a dialog: j/k move through the menu, as long as the cursor is on
-  -- Claude's screen (in the history above it they move as usual).
+  -- Normal mode in a dialog: j/k move through the menu while the cursor is on it.
   for lhs, bytes in pairs({ j = KEY_DOWN, k = KEY_UP, ['<Down>'] = KEY_DOWN, ['<Up>'] = KEY_UP }) do
     map('n', lhs, function()
-      if not (self.dialog and api.nvim_win_get_cursor(0)[1] - 1 >= self.hist_n) then return lhs end
+      if not self:on_menu(bytes == KEY_DOWN) then return lhs end
       local n = vim.v.count1
       vim.schedule(function() for _ = 1, n do self:send(bytes, true) end end)
       return ''
@@ -906,11 +1054,13 @@ function Session:keymaps()
     ['<Up>'] = { prompt = function() -- first line: Claude's history, as in Claude
       if self:cursor_in_region() ~= 0 then return false end
       self:sync(); self:send(KEY_UP, true)
+      self.left_field = self.region.field
       return true
     end },
     ['<Down>'] = { prompt = function()
       if self:cursor_in_region() ~= self.region.count - 1 then return false end
       self:sync(); self:send(KEY_DOWN, true)
+      self.left_field = self.region.field
       return true
     end },
     ['<Left>'] = {}, ['<Right>'] = {}, ['<Home>'] = {}, ['<End>'] = {},

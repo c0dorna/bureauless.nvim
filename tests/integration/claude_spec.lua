@@ -210,6 +210,46 @@ return {
     vim.cmd.close()
     vim.wait(800)
   end,
+  ['7i a dialog search field takes blanks and cursor steps from mappings'] = function(t)
+    setup(t)
+    feed('i/resume<CR><Esc>')
+    t.ok(vim.wait(8000, function() return session.dialog end, 50), 'the /resume list never became a dialog')
+    vim.wait(500)
+    local function search()
+      for r = 0, session.vt.rows - 1 do
+        local text = session.vt:row(r).text:match('⌕ (.*)')
+        if text then return text end
+      end
+    end
+    vim.keymap.set('i', '(', '()<C-g>U<Left>', { buffer = session.buf })
+    feed('izq <Esc>')
+    feed('i(in<Esc>')
+    vim.keymap.del('i', '(', { buffer = session.buf })
+    t.ok(vim.wait(3000, function() return search() == 'zq (in)' end, 50), 'search shows ' .. tostring(search()))
+    for _ = 1, 4 do
+      if session.region then break end
+      feed('<C-c>')
+      vim.wait(800, function() return session.region ~= nil end, 50)
+    end
+    t.eq('', wait_prompt(''))
+  end,
+  ['7j pairs inserted by a mapping keep the cursor between them'] = function(t)
+    setup(t)
+    vim.keymap.set('i', '(', '()<C-g>U<Left>', { buffer = session.buf })
+    local want = {}
+    for i, pause in ipairs({ 0, 60, 270, 400, 1700 }) do
+      -- `feed` ends insert mode, so each step re-enters it where it was: between the pair
+      feed((i == 1 and 'i' or 'A ') .. '(<Esc>', pause)
+      feed('aa(b' .. i .. '<Esc>', pause) -- 1700: the screen was compared since
+      want[i] = '(a(b' .. i .. '))'
+    end
+    vim.keymap.del('i', '(', { buffer = session.buf })
+    want = table.concat(want, ' ')
+    t.eq(want, table.concat(session:region_lines(), '\n'))
+    t.eq(want, wait_prompt(want))
+    feed('cc<Esc>')
+    t.eq('', wait_prompt(''))
+  end,
   ['8 links open with <CR>, and history is kept'] = function(t)
     setup(t)
     if vim.env.NEO_CLAUDE_LIVE ~= '1' then t.skip('set NEO_CLAUDE_LIVE=1 to let Claude answer') end
@@ -237,5 +277,80 @@ return {
     feed('<CR>')
     vim.ui.open = orig
     t.eq(url, opened)
+  end,
+  ['9 the free text option of a question edits like the prompt'] = function(t)
+    setup(t)
+    if vim.env.NEO_CLAUDE_LIVE ~= '1' then t.skip('set NEO_CLAUDE_LIVE=1 to let Claude answer') end
+    -- what Claude shows in the field, and where its cursor is in that text
+    local function field()
+      local rows, texts = {}, {}
+      for r = 0, session.vt.rows - 1 do
+        rows[r + 1] = session.vt:row(r)
+        texts[r + 1] = rows[r + 1].text
+      end
+      local crow, ccol = session.vt:cursor()
+      local reg = session:locate(texts, crow, ccol)
+      if not reg or not reg.field then return nil end
+      local text, _, before = session:read_screen(reg, rows, crow, ccol)
+      return text, before
+    end
+    local function shows(text, before)
+      local got, at
+      vim.wait(3000, function() got, at = field(); return got == text and (not before or at == before) end, 50)
+      t.eq({ text, before }, { got, before and at })
+      vim.wait(1800) -- the comparison with the screen must not disturb the buffer
+      t.eq(text, (table.concat(session:region_lines(), '\n'):gsub('%s+$', '')))
+    end
+    feed('iCall AskUserQuestion now with exactly one single-choice question: favourite color, options red and blue.'
+      .. ' Nothing else.<CR><Esc>')
+    t.ok(vim.wait(60000, function() return session.menu and session.menu.first end, 100), 'no question appeared')
+    vim.wait(500)
+    local function row() return api.nvim_win_get_cursor(0)[1] - 1 - session.hist_n end
+    t.eq(session.menu.sel, row(), 'cursor is on the selected option')
+    local top = row()
+    feed('k')
+    t.eq(top - 1, row(), 'k above the first option moves the cursor')
+    feed('j')
+    t.eq(top, row())
+    feed('j')
+    t.ok(row() > top and session.menu.sel == row(), 'j moves the selection and the cursor with it')
+    feed('j')
+    t.ok(vim.wait(2000, function() return session.region and session.region.field end, 50), 'no field')
+    feed('ione two <Esc>')
+    t.eq('one two ', session:region_lines()[1])
+    feed('Athree<Esc>')
+    shows('one two three')
+    feed('Izero <Esc>')
+    shows('zero one two three', 'zero')
+    feed('wcwONE<Esc>')
+    shows('zero ONE two three', 'zero ON')
+    vim.keymap.set('i', '(', '()<C-g>U<Left>', { buffer = session.buf })
+    feed('A (in<Esc>')
+    shows('zero ONE two three (in)', 'zero ONE two three (i')
+    feed('A<C-j>next line<Esc>')
+    shows('zero ONE two three (in)\nnext line')
+    feed('kA<BS>]<Esc>')
+    shows('zero ONE two three (in]\nnext line')
+    feed('gg')
+    t.eq(1, api.nvim_win_get_cursor(0)[1], 'the cursor is free to leave the dialog')
+    feed('i!<Esc>')
+    shows('zero ONE two three (in!]\nnext line')
+    local long = 'zero ONE two three (in!]\nnext line' .. (' word'):rep(40)
+    feed('jA' .. (' word'):rep(40) .. '<Esc>')
+    shows(long)
+    -- leave the field and come back: the text is still there
+    feed('kk')
+    t.ok(vim.wait(2000, function() return not session.region end, 50), 'k on the first line did not leave the field')
+    feed('j')
+    t.ok(vim.wait(2000, function() return session.region ~= nil end, 50), 'j did not come back')
+    shows(long)
+    session:send('\27', true)
+    t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
+    t.eq(long, wait_prompt(long)) -- Claude keeps the unsent answer in the prompt
+    t.ok(vim.wait(3000, function() return session.shadow == long end, 50), 'buffer did not take it over')
+    session:goto_lkl(0)
+    feed('dd')
+    feed('dd')
+    t.eq('', wait_prompt(''))
   end,
 }

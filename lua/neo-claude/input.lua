@@ -57,6 +57,68 @@ function M.dialog_id(rows, cols)
   end
 end
 
+--- Locates the free text field of a menu ("❯ 3. Type something else") around the cursor:
+--- the selected, numbered option plus the rows its text continues on.
+--- @param rows string[] screen row texts
+--- @param crow integer 0-based cursor row
+--- @param ccol integer 0-based cursor column
+--- @param known table<string, integer>? option number to text column, where already known
+--- @return { first: integer, last: integer, prefix: integer, num: string }?
+function M.find_field(rows, crow, ccol, known)
+  local first, prefix, num
+  for r = crow, 0, -1 do
+    local row = (rows[r + 1] or '') .. ' '
+    local head = row:match('^%s*❯%s*%d+%.%s')
+    if head then
+      num = head:match('%d+')
+      prefix = known and known[num] or M.len(row:match('^%s*❯%s*%d+%.%s%[[^%]]*%]%s') or head)
+      first = r
+      break
+    elseif row:find('^%s?%s?%S') then
+      return nil
+    end
+  end
+  if not first or ccol < prefix then return nil end
+  local last = first
+  for r = first + 1, #rows - 1 do
+    local row = rows[r + 1]
+    if row:find('%S') then
+      if #row:match('^ *') < prefix then break end
+      last = r
+    end
+  end
+  if crow > last then
+    for r = last + 1, crow do if rows[r + 1]:find('%S') then return nil end end
+    last = crow
+  end
+  return { first = first, last = last, prefix = prefix, num = num }
+end
+
+--- The menu of the dialog on screen. `sel` is the row of its "❯" marker; `first` and
+--- `last` bound the numbered options, when it has any; `top` is the rule above it.
+--- @return { top: integer, sel: integer?, first: integer?, last: integer? }?
+function M.find_menu(rows, cols)
+  local top
+  for r = #rows, 1, -1 do
+    if is_separator(rows[r], cols) then top = r - 1; break end
+  end
+  if not top then return nil end
+  local menu = { top = top }
+  for r = top + 1, #rows - 1 do
+    local row = rows[r + 1]
+    local marked = row:find('^%s*❯') ~= nil
+    if marked then menu.sel = menu.sel or r end
+    if row:find('^%s*%d+%.%s') or row:find('^%s*❯%s*%d+%.%s') then
+      menu.first, menu.last = menu.first or r, r
+    end
+  end
+  if menu.last then
+    menu.last = math.max(menu.last, menu.sel or 0)
+    while (rows[menu.last + 2] or ''):find('%S') do menu.last = menu.last + 1 end
+  end
+  return menu
+end
+
 --- Reads the prompt text from the box's rows (already stripped of the 2-column prefix).
 --- Claude wraps long lines itself, at words, 2 columns short of the box width. A row
 --- whose next word would not have fit is taken as wrapped; `guessed` reports whether

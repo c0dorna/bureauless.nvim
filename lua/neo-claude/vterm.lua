@@ -60,6 +60,7 @@ local C = ffi.C
 local osc8 = require('neo-claude.osc8')
 
 local VTERM_ATTR_URI, VTERM_VALUETYPE_INT = 13, 2
+local VTERM_PROP_CURSORVISIBLE = 1
 local COLOR_INDEXED, COLOR_DEFAULT_FG, COLOR_DEFAULT_BG = 0x01, 0x02, 0x04
 
 local M = {}
@@ -110,6 +111,13 @@ function M.new(opts)
     self.clear_cb = ffi.cast('int (*)(void*)', function() opts.on_clear(); return 1 end)
     self.cbs.sb_clear = self.clear_cb
   end
+  -- Claude shows the cursor only while a text field has the focus.
+  self.cursor_visible = true
+  self.prop_cb = ffi.cast('int (*)(int, VTermValue*, void*)', function(prop, val)
+    if prop == VTERM_PROP_CURSORVISIBLE then self.cursor_visible = val.boolean ~= 0 end
+    return 1
+  end)
+  self.cbs.settermprop = ffi.cast('void*', self.prop_cb)
   C.vterm_screen_set_callbacks(self.screen, self.cbs, nil)
   C.vterm_screen_enable_altscreen(self.screen, 1)
   C.vterm_screen_reset(self.screen, 1)
@@ -122,7 +130,7 @@ function M.new(opts)
 end
 
 function M:close()
-  for _, k in ipairs({ 'sb_cb', 'clear_cb', 'out_cb' }) do
+  for _, k in ipairs({ 'sb_cb', 'clear_cb', 'prop_cb', 'out_cb' }) do
     if self[k] then self[k]:free(); self[k] = nil end
   end
 end
