@@ -267,11 +267,12 @@ end
 --- it was started with. Without a saved conversation, the original arguments.
 function Session:resume_args()
   local id = self.session_id
+  local dir = self.opts.env.CLAUDE_CONFIG_DIR or vim.env.CLAUDE_CONFIG_DIR or (vim.env.HOME .. '/.claude')
   pcall(function()
-    local f = ('%s/.claude/sessions/%d.json'):format(vim.env.HOME, vim.fn.jobpid(self.chan))
+    local f = ('%s/sessions/%d.json'):format(dir, vim.fn.jobpid(self.chan))
     id = vim.json.decode(table.concat(vim.fn.readfile(f), '\n')).sessionId or id
   end)
-  if not id or #vim.fn.glob('~/.claude/projects/*/' .. id .. '.jsonl', false, true) == 0 then
+  if not id or #vim.fn.glob(vim.fn.fnameescape(dir) .. '/projects/*/' .. id .. '.jsonl', false, true) == 0 then
     return self.args
   end
   local out, i, a = {}, 1, self.args

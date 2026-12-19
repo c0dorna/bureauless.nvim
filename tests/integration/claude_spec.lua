@@ -387,6 +387,13 @@ return {
     end, 50), 'the prompt was not sent as typed')
     t.eq('', wait_prompt(''))
   end,
+  ['7q a reload resumes the conversation from the configured directory'] = function(t)
+    setup(t)
+    feed('ikeep this conversation<CR><Esc>', 2500)
+    local args = session:resume_args()
+    t.eq('--resume', args[#args - 1], vim.inspect(args))
+    t.ok(args[#args]:find('^%x+%-%x+%-'), args[#args])
+  end,
   ['8 links open with <CR>, and history is kept'] = function(t)
     setup(t)
     local url = 'https://example.com/neo-claude-test'
