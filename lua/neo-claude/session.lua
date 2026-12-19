@@ -1257,6 +1257,13 @@ function Session:keymaps()
   end
   self:update_modifiable()
 end
+  if o.delete_to_end then
+    imaps[o.delete_to_end] = { dialog = '\11', prompt = function()
+      local c, line = api.nvim_win_get_cursor(0), api.nvim_get_current_line()
+      api.nvim_buf_set_text(self.buf, c[1] - 1, c[2], c[1] - 1, #line, {})
+      return true
+    end }
+  end
 
 M.Session = Session
 return M

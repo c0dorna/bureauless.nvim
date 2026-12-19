@@ -17,6 +17,8 @@ M.defaults = {
     --- Insert mode inside the prompt box: start a new line. Many terminals (and tmux
     --- without `extended-keys`) send a plain <CR> for <S-CR> and <C-CR>.
     newline = { '<C-j>', '<M-CR>', '<S-CR>', '<C-CR>' },
+    --- Insert mode: delete from the cursor to the end of the line.
+    delete_to_end = '<M-Del>',
     --- Any mode: interrupt Claude (sends Esc to it).
     interrupt = '<C-c>',
     --- Normal mode <Esc> also interrupts Claude when true.

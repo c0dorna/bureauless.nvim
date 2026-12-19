@@ -175,6 +175,28 @@ return {
     feed('cc<Esc>')
     t.eq('', wait_prompt(''))
   end,
+  ['7f2 alt+delete deletes to the end of the line'] = function(t)
+    setup(t)
+    feed('ione two<C-j>three<Esc>')
+    feed('k0wi<M-Del><Esc>')
+    t.eq('one \nthree', table.concat(session:region_lines(), '\n'))
+    t.ok(vim.wait(3000, function() return claude_prompt():gsub(' \n', '\n') == 'one\nthree' end, 50), claude_prompt())
+    feed('dd')
+    feed('cc<Esc>')
+    t.eq('', wait_prompt(''))
+  end,
+  ['7f3 the buffer is named after the session'] = function(t)
+    setup(t)
+    local function name() return vim.fs.basename(api.nvim_buf_get_name(session.buf)) end
+    t.eq('NeoClaude | a title', name())
+    feed('i/rename b title<CR><Esc>')
+    t.ok(vim.wait(5000, function() return name() == 'NeoClaude | b title' end, 50), name())
+    for _, b in ipairs(api.nvim_list_bufs()) do
+      t.ok(b == session.buf or not api.nvim_buf_get_name(b):find('NeoClaude', 1, true), 'a buffer with the old name is left')
+    end
+    t.eq('', wait_prompt(''))
+    vim.wait(1500) -- Claude repaints once it is idle
+  end,
   ['7g edit keys outside the prompt only show a hint'] = function(t)
     setup(t)
     local before = api.nvim_buf_get_lines(session.buf, 0, -1, false)
