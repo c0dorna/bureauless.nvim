@@ -99,6 +99,29 @@ function M.without_checks(text) return (text:gsub('✔', ''):gsub('☐', ''):gsu
 -- visible change when an option below gets taller.
 local TALL_HEAD = 10
 
+--- Screen rows where "esc to close" and the like is Claude's own key legend: the last
+--- paragraph, a row with nothing else, and the /diff panel. Text above them may be a command
+--- waiting for permission or an answer, which must be shown as it is.
+--- @return table<integer, integer> legend row to byte position of "esc", both 1-based
+function M.esc_hints(rows, cols)
+  local out, last = {}, #rows
+  while last > 0 and not rows[last]:find('%S') do last = last - 1 end
+  local first = last
+  while first > 1 and rows[first - 1]:find('%S') and not is_rule(rows[first - 1], cols) do first = first - 1 end
+  local numbered = M.dialog_head(rows, cols) ~= nil
+  local panel = false
+  for r, row in ipairs(rows) do
+    if row:find('✕─╮$') then panel = true elseif row:find('^╰') then panel = false end
+    if r >= first and r <= last or panel and row:find('^│') or not numbered and row:find('^%s*esc to %l+$') then
+      local at = row:find('%f[%w][Ee]sc to%f[%W]')
+      -- a legend separates its keys with dots
+      local before = at and row:sub(1, at - 1):gsub('^│', '')
+      if at and (not before:find('%S') or before:find('· $')) then out[r] = at end
+    end
+  end
+  return out
+end
+
 --- What a dialog with numbered options is about: its text above them, without check marks.
 --- Nil for other dialogs.
 function M.dialog_head(rows, cols)

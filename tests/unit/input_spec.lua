@@ -149,4 +149,13 @@ return {
     t.eq(head('❯', ' '), head(' ', '❯'))
     t.ok(head('❯', ' ') ~= input.dialog_head({ 'ls', '', 'Proceed?', '❯ 1. Yes', '  2. No' }, 40))
   end,
+  ['only the key legend counts as a hint for esc'] = function(t)
+    local rule = ('─'):rep(40)
+    local function hints(rows) return input.esc_hints(rows, 40) end
+    t.eq({ [6] = 25 }, hints({ 'esc to close', rule, ' Bash', '❯ 1. Yes', '', ' ↑/↓ to navigate · Esc to cancel' }))
+    t.eq({}, hints({ rule, ' Bash command', '   esc to close', ' echo · esc to x', '', '❯ 1. Yes', '  2. No' }))
+    t.eq({ [3] = 3, [5] = 7 }, hints({ rule, ' Scan', '  esc to close', '', ' a · esc to', ' close' }))
+    t.eq({ [3] = 14 }, hints({ '╭───✕─╮', '│ esc today │', '│ enter · esc to close │', '╰─╯', rule, '❯ ', rule, ' ok' }))
+    t.eq({}, hints({ 'chat', rule, '❯ esc to close', rule, '  press esc to go' }))
+  end,
 }

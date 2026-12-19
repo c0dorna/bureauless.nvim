@@ -225,4 +225,12 @@ return {
     vim.wait(50)
     t.eq('n', e.mode())
   end),
+  ['the key legend names the key that works here'] = with(function(t, e)
+    e.screen('U')
+    t.eq('footer esc to close', e.lua('return vim.api.nvim_buf_get_lines(0, -2, -1, false)[1]')) -- not a legend
+    e.screen('X')
+    t.eq('<C-c> to cancel', e.lua('return vim.api.nvim_buf_get_lines(0, -2, -1, false)[1]'))
+    e.lua("S.opts.keys.interrupt = false; S.live = {}; S:flush()")
+    t.eq('Esc to cancel', e.lua('return vim.api.nvim_buf_get_lines(0, -2, -1, false)[1]'))
+  end),
 }

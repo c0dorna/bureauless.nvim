@@ -361,6 +361,60 @@ local function clear(buf, first, last)
   for _, ns in ipairs({ ns_hl, ns_link, ns_prefix }) do api.nvim_buf_clear_namespace(buf, ns, first, last) end
 end
 
+--- A copy of a screen row with the three bytes at `at` ("esc") replaced by `key`.
+local function rekey(line, at, key)
+  local grow, text = #key - 3, line.text
+  local tail = text:sub(at + 3)
+  if tail:find(' │$') then tail = tail:gsub((' '):rep(math.max(grow, 0)) .. '│$', '│') end -- keep the border in place
+  local runs = {}
+  for i, run in ipairs(line.runs or {}) do
+    runs[i] = { run[1] >= at + 2 and run[1] + grow or run[1], run[2] >= at + 2 and run[2] + grow or run[2], run[3] }
+  end
+  text = text:sub(1, at - 1) .. key .. tail
+  for _, run in ipairs(runs) do run[1], run[2] = math.min(run[1], #text), math.min(run[2], #text) end
+  return { text = text, runs = runs, col_bytes = line.col_bytes }
+end
+
+--- Strips the prefix columns of the prompt box or field from a screen row.
+local function strip(line, prefix)
+  local b = line.col_bytes[prefix] or #line.text
+  return line.text:sub(b + 1)
+end
+
+--- A dialog's identity without the parts that change while it is being used: check marks
+--- and counters.
+local function dialog_name(id)
+  return (input.without_checks(id:gsub('%b()', '')):gsub(' $', ''))
+end
+
+--- What is editable on Claude's screen: the prompt box, or the focused free text option
+--- of a dialog. An option only counts once it was seen empty with the cursor at its
+--- start: some have a label Claude types after, which cannot be edited.
+function Session:locate(texts, crow, ccol)
+  local vt = self.vt
+  local reg = input.find_region(texts, crow, vt.cols)
+  if reg then
+    reg.prefix, reg.key = PREFIX_COLS, 'prompt'
+    return reg
+  end
+  if not (self.dialog and vt.cursor_visible) then return nil end
+  local id = input.dialog_id(texts, vt.cols)
+  if not id then return nil end
+  local name = dialog_name(id)
+  local known = self.fields[name] or {}
+  reg = input.find_field(texts, crow, ccol, known)
+  if not reg then return nil end
+  if not known[reg.num] then
+    local empty = crow == reg.first and ccol == reg.prefix and (vt:cell_dim(crow, ccol)
+      or not vim.fn.strcharpart(texts[crow + 1], reg.prefix):find('%S'))
+    if not empty then return nil end
+    known[reg.num] = reg.prefix
+    self.fields[name] = known
+  end
+  reg.field, reg.id, reg.key = true, id, name .. reg.num
+  return reg
+end
+
 --- The argument hint Claude shows after a command ("/model [model]"), which nobody typed. It
 --- has a color; typed arguments have none. Returns the text before it, with the prefix.
 local function arg_hint(reg, row)
@@ -541,6 +595,10 @@ function Session:flush()
   local taken = reg and self:read_back(reg, rows, crow, ccol)
   local live_row = {} -- screen row to index in `live`
 
+  -- Claude's "esc" is another key here: <Esc> only leaves insert mode
+  local interrupt = self.opts.keys.interrupt
+  local hints = interrupt and input.esc_hints(texts, vt.cols) or {}
+
   local live, region_start, region_count = {}, nil, 0
   local last = #rows
   while last > 0 and rows[last].text == '' and not (reg and last - 1 <= reg.last) do last = last - 1 end
@@ -580,6 +638,7 @@ function Session:flush()
         local blanks = (' '):rep(ccol - vim.fn.strdisplaywidth(line.text))
         line = { text = line.text .. blanks, runs = line.runs, col_bytes = line.col_bytes }
       end
+      if hints[r + 1] then line = rekey(line, hints[r + 1], interrupt) end
       line.sig = line.sig or line_sig(line)
       live[#live + 1] = line
       r = r + 1

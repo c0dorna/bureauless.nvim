@@ -64,7 +64,7 @@ The plugin never changes the mode: when Claude opens or closes a dialog, you sta
 | insert | `<M-s>` | Send queued messages and the draft now |
 | insert | `<M-r>` | Search earlier prompts |
 
-In a dialog, other keys typed in insert mode go to Claude too: option numbers, `<Space>` to toggle, ctrl and alt chords, `<PageUp>` and `<PageDown>`, the keys named in its last line, the text of a search field such as the one in `/resume`. Without a text field the cursor is hidden (needs `termguicolors`), and `j`, `k`, `<C-n>` and `<C-p>` do nothing, since Claude would take them for arrow keys.
+In a dialog, other keys typed in insert mode go to Claude too: option numbers, `<Space>` to toggle, ctrl and alt chords, `<PageUp>` and `<PageDown>`, the keys named in its last line, the text of a search field such as the one in `/resume`. Where the last line of a dialog says "esc to close", the buffer shows the key that does it here, `<C-c>`. Without a text field the cursor is hidden (needs `termguicolors`), and `j`, `k`, `<C-n>` and `<C-p>` do nothing, since Claude would take them for arrow keys.
 
 When a dialog comes up while you are typing, it ignores your keys until you pause for a moment, so that they cannot answer a question you have not read. Panels you open yourself with a command, such as `/usage`, take keys at once.
 
