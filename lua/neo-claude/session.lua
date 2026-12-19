@@ -101,7 +101,10 @@ function M.open(args)
     on_clear = function() self.clear_hist, self.pending_sb = true, {} end,
   })
 
-  local env = vim.tbl_extend('force', { TERM = 'xterm-256color', COLORTERM = 'truecolor' }, opts.env)
+  -- The native cursor shows where Claude's text cursor is, and whether a text field has the
+  -- focus at all. By default Claude hides it and paints a block of its own into the text.
+  local env = vim.tbl_extend('force', { TERM = 'xterm-256color', COLORTERM = 'truecolor',
+    CLAUDE_CODE_NATIVE_CURSOR = '1' }, opts.env)
   -- Claude marks where each redraw starts and ends, but not inside tmux. It is not: its
   -- terminal is this plugin.
   if not opts.env.TMUX then env.TMUX = '' end
