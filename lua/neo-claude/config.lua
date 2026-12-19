@@ -14,6 +14,9 @@ M.defaults = {
     open_link = '<CR>',
     --- Insert mode inside the prompt box: send the prompt.
     submit = '<CR>',
+    --- Insert mode inside the prompt box: start a new line. Many terminals (and tmux
+    --- without `extended-keys`) send a plain <CR> for <S-CR> and <C-CR>.
+    newline = { '<C-j>', '<M-CR>', '<S-CR>', '<C-CR>' },
     --- Any mode: interrupt Claude (sends Esc to it).
     interrupt = '<C-c>',
     --- Normal mode <Esc> also interrupts Claude when true.

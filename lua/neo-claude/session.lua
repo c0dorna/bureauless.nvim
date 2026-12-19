@@ -928,6 +928,9 @@ function Session:keymaps()
       imaps[lhs] = { dialog = bytes, prompt = function() self:sync(); self:send(bytes, true); return true end }
     end
   end
+  for _, lhs in ipairs(o.newline or {}) do
+    imaps[lhs] = { dialog = '\n', prompt = function() fallback('<CR>'); return true end }
+  end
   self.imap_keys = imaps
   for lhs, h in pairs(imaps) do
     local dialog = h.dialog or keys.encode(lhs)

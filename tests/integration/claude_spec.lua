@@ -175,6 +175,16 @@ return {
     t.eq(before, api.nvim_buf_get_lines(session.buf, 0, -1, false))
     t.eq('ab', wait_prompt('ab'))
   end,
+  ['7f newline keys break the line instead of submitting'] = function(t)
+    setup(t)
+    feed('A<C-j>cd<M-CR>ef<Esc>')
+    t.eq('ab\ncd\nef', wait_prompt('ab\ncd\nef'))
+    feed('dd') -- on the last line: the cursor stays in the prompt, one line up
+    t.eq('ab\ncd', wait_prompt('ab\ncd'))
+    feed('dd')
+    feed('cc<Esc>')
+    t.eq('', wait_prompt(''))
+  end,
   ['7g edit keys outside the prompt only show a hint'] = function(t)
     setup(t)
     local before = api.nvim_buf_get_lines(session.buf, 0, -1, false)

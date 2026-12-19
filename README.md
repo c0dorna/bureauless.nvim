@@ -66,6 +66,7 @@ require('neo-claude').setup({
   keys = {
     open_link = '<CR>',
     submit = '<CR>',
+    newline = { '<C-j>', '<M-CR>', '<S-CR>', '<C-CR>' },
     interrupt = '<C-c>',
     esc_interrupts = false, -- also interrupt with <Esc> in normal mode
     passthrough = {
@@ -77,6 +78,8 @@ require('neo-claude').setup({
   type_chunk = 64,
 })
 ```
+
+`<C-j>` and `<M-CR>` start a new line in any terminal. `<S-CR>` and `<C-CR>` only work where the terminal tells them apart from `<CR>`; inside tmux that needs `set -s extended-keys on`.
 
 Set any key to `false` to disable it. Other keys that work as link openers if `<CR>` is taken: `gx` (overrides Neovim's own URL opener with the hidden link target), `<leader>o`.
 
