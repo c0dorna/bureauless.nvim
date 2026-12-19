@@ -4,11 +4,11 @@ local api = vim.api
 local session
 
 local function termcodes(s) return api.nvim_replace_termcodes(s, true, false, true) end
-local function feed(keys)
+local function feed(keys, pause)
   api.nvim_feedkeys(termcodes(keys), 'mx', false)
   -- `nvim -l` never reaches the main loop, where CursorMoved is normally fired.
   api.nvim_exec_autocmds('CursorMoved', { buffer = session.buf })
-  vim.wait(400)
+  vim.wait(pause or 400)
 end
 
 --- Prompt text as Claude itself shows it on its screen.
@@ -22,7 +22,7 @@ local function claude_prompt()
   local out = {}
   -- drop the 2-column prefix ("❯ " or "  ")
   for r = reg.first, reg.last do out[#out + 1] = vim.fn.strcharpart(texts[r + 1], 2) end
-  return table.concat(out, '\n')
+  return (require('neo-claude.input').read_text(out, vt.cols - 2))
 end
 
 local function wait_prompt(expected)
@@ -141,6 +141,64 @@ return {
     end
     t.ok(vim.wait(3000, function() return session.region ~= nil end, 50), 'the prompt box did not come back')
     t.eq('', wait_prompt(''))
+  end,
+  ['7d fast typing with mode switches loses and moves nothing'] = function(t)
+    setup(t)
+    local expect = {}
+    local pauses = { 0, 20, 200, 270, 300, 0, 60 }
+    for i = 1, 35 do
+      local w = 'w' .. i .. ('abcdefgh'):sub(1, i % 8)
+      feed((i == 1 and 'i' or 'A ') .. w .. '<Esc>', pauses[i % 7 + 1])
+      expect[#expect + 1] = w
+      if i % 6 == 0 then
+        local k = i % 4 + 2
+        feed('0' .. (k - 1) .. 'WiMID' .. i .. ' <Esc>', pauses[i % 5 + 1])
+        table.insert(expect, k, 'MID' .. i)
+      end
+    end
+    local want = table.concat(expect, ' ')
+    t.eq(want, table.concat(session:region_lines(), '\n'))
+    t.eq(want, wait_prompt(want))
+    vim.wait(2000) -- the later comparison with the screen must not disturb it either
+    t.eq(want, table.concat(session:region_lines(), '\n'))
+    feed('cc<Esc>')
+    t.eq('', wait_prompt(''))
+  end,
+  ['7e delete at the end and edits across the border keep the box out of the prompt'] = function(t)
+    setup(t)
+    feed('iab<Del><Del><Esc>')
+    t.eq('ab', wait_prompt('ab'))
+    feed('J')
+    t.eq('ab', table.concat(session:region_lines(), '\n'))
+    local before = api.nvim_buf_get_lines(session.buf, 0, -1, false)
+    feed('dgg')
+    t.eq(before, api.nvim_buf_get_lines(session.buf, 0, -1, false))
+    t.eq('ab', wait_prompt('ab'))
+  end,
+  ['7g edit keys outside the prompt only show a hint'] = function(t)
+    setup(t)
+    local before = api.nvim_buf_get_lines(session.buf, 0, -1, false)
+    for _, keys in ipairs({ 'x', 'dd', 'ciw', 'p', 'vd<Esc>' }) do
+      api.nvim_win_set_cursor(0, { 1, 0 })
+      api.nvim_exec_autocmds('CursorMoved', { buffer = session.buf })
+      vim.v.errmsg = ''
+      feed(keys, 20)
+      t.eq('', vim.v.errmsg, keys)
+      t.eq('n', api.nvim_get_mode().mode, keys)
+    end
+    t.eq(before, api.nvim_buf_get_lines(session.buf, 0, -1, false))
+  end,
+  ['7h the window cannot scroll past the end'] = function(t)
+    setup(t)
+    vim.cmd.split()
+    api.nvim_win_set_height(0, 5)
+    vim.wait(800)
+    local n = api.nvim_buf_line_count(session.buf)
+    vim.fn.winrestview({ topline = n, lnum = n })
+    session:pin(api.nvim_get_current_win())
+    t.ok(vim.fn.winsaveview().topline < n, 'window still shows blank space after the end')
+    vim.cmd.close()
+    vim.wait(800)
   end,
   ['8 links open with <CR>, and history is kept'] = function(t)
     setup(t)

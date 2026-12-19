@@ -77,4 +77,22 @@ return {
     t.eq(input.dialog_id({ R, 'Resume session (1 of 9)' }, 20), input.dialog_id({ R, 'Resume session (2 of 9)' }, 20))
     t.eq(nil, input.dialog_id({ 'no rule here' }, 20))
   end,
+  ['read_text: words wrapped at the edge are joined with a space'] = function(t)
+    -- width 20: rows hold 18 columns
+    t.eq({ 'aaaa bbbb cccc dddd eeee', true }, { input.read_text({ 'aaaa bbbb cccc', 'dddd eeee' }, 20) })
+    t.eq({ 'aaaa\ndddd', false }, { input.read_text({ 'aaaa', 'dddd' }, 20) })
+    t.eq({ 'aaaa bbbb cccc\n\ndddd', false }, { input.read_text({ 'aaaa bbbb cccc', '', 'dddd' }, 20) })
+    t.eq({ ('x'):rep(27), true }, { input.read_text({ ('x'):rep(17), ('x'):rep(10) }, 20) })
+  end,
+  ['screen_cursor: the expected position wins where blanks are ambiguous'] = function(t)
+    t.eq(6, input.screen_cursor('hello ', 6, 'hello'))
+    t.eq(5, input.screen_cursor('hello world', 5, 'hello'))
+    t.eq(6, input.screen_cursor('hello world', 6, 'hello'))
+  end,
+  ['screen_cursor: follows the screen where it disagrees'] = function(t)
+    t.eq(3, input.screen_cursor('hello world', 11, 'hel'))
+    t.eq(8, input.screen_cursor('hello world', nil, 'hello\nwo'))
+    t.eq(6, input.screen_cursor('hello world', 11, 'hello '))
+    t.eq(0, input.screen_cursor('hello', nil, ''))
+  end,
 }

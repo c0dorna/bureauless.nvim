@@ -25,11 +25,15 @@ local ns_link = api.nvim_create_namespace('neo-claude.link')
 local ns_prefix = api.nvim_create_namespace('neo-claude.prefix')
 
 local PREFIX_COLS = 2
-local SETTLE_MS = 250
+-- How long after the last keystroke Claude's screen is compared with the buffer, how long
+-- a difference must hold still before it is believed, and how long Claude gets to catch
+-- up when the last thing sent was plain typing (which it has no reason to change).
+local SETTLE_MS, STILL_MS, LAG_MS = 250, 100, 1500
+local HINT_MS = 2500
 -- The prompt box must stay gone this long before it counts as a dialog, so a frame
 -- caught mid-redraw does not kick the user out of insert mode.
 local DIALOG_MS = 150
-local KEY_UP, KEY_DOWN, KEY_LEFT = '\27[A', '\27[B', input.KEY.left
+local KEY_UP, KEY_DOWN = '\27[A', '\27[B'
 -- Flags that already pick which conversation Claude opens.
 local SESSION_FLAGS = { ['--resume'] = true, ['-r'] = true, ['--continue'] = true, ['-c'] = true,
   ['--session-id'] = true, ['--from-pr'] = true, ['--teleport'] = true }
@@ -58,7 +62,7 @@ function M.open(args)
   local opts = config.options
   args = vim.deepcopy(args or {})
   local self = setmetatable({
-    opts = opts, hist_n = 0, live = {}, pending_sb = {}, queue = {}, last_send = 0,
+    opts = opts, hist_n = 0, hist = {}, live = {}, pending_sb = {}, queue = {}, last_send = 0,
     shadow = '', claude_cur = 0, lkl = 0, guessed = false, dirty_edit = false, args = args,
   }, Session)
   -- A known session id lets :NeoClaudeReload reopen the same conversation.
@@ -71,6 +75,7 @@ function M.open(args)
   M.by_buf[self.buf] = self
   local bo = vim.bo[self.buf]
   bo.bufhidden, bo.swapfile, bo.undolevels = 'hide', false, -1
+  bo.textwidth, bo.formatoptions, bo.autoindent = 0, '', false -- the prompt holds exactly what was typed
   api.nvim_buf_set_name(self.buf, ('neo-claude://%d/%s'):format(self.buf, vim.fn.getcwd()))
   local win = api.nvim_get_current_win()
   api.nvim_win_set_buf(win, self.buf)
@@ -117,6 +122,24 @@ function Session:setup_window(win)
   local wo = vim.wo[win][0]
   wo.number, wo.relativenumber, wo.signcolumn, wo.foldcolumn = false, false, 'no', '0'
   wo.list, wo.spell, wo.wrap, wo.statuscolumn = false, false, true, ''
+end
+
+--- Top line that puts the end of the buffer on the last row of the window.
+local function bottom_top(win)
+  local h, n = api.nvim_win_get_height(win), api.nvim_buf_line_count(api.nvim_win_get_buf(win))
+  local top = math.max(1, n - h + 1)
+  while top < n and api.nvim_win_text_height(win, { start_row = top - 1 }).all > h do top = top + 1 end
+  return top
+end
+
+local function set_top(win, top)
+  api.nvim_win_call(win, function() vim.fn.winrestview({ topline = top, skipcol = 0 }) end)
+end
+
+--- Undoes scrolling past the end of the buffer, as a terminal does not allow it.
+function Session:pin(win)
+  local top = bottom_top(win)
+  if vim.fn.getwininfo(win)[1].topline > top then set_top(win, top) end
 end
 
 function Session:win()
@@ -216,64 +239,66 @@ local function strip(line)
   return line.text:sub(b + 1)
 end
 
+--- Looks again later: Claude may not draw anything more by itself.
+function Session:recheck(ms)
+  vim.defer_fn(function() if not self.destroyed then self:schedule_flush() end end, ms)
+end
+
+--- Compares the prompt on Claude's screen with the buffer's copy. The copy is what the
+--- user typed, so it wins until the screen has clearly settled on something else: a
+--- frame caught mid-redraw, or Claude being busy and drawing late, must not undo typing
+--- or move the insertion point.
 function Session:read_back(reg, rows, crow, ccol)
   if #self.queue > 0 or self.dirty_edit then return end
-  local wait = SETTLE_MS - (uv.now() - self.last_send)
-  if wait > 0 then
-    -- Claude may not draw again after this frame: look once more when it has settled.
-    vim.defer_fn(function() if not self.destroyed then self:schedule_flush() end end, wait + 10)
-    return
-  end
-  self.stale = false
+  local now = uv.now()
+  local idle = now - self.last_send
+  if idle < SETTLE_MS then return self:recheck(SETTLE_MS - idle + 10) end
   local stripped = {}
   for r = reg.first, reg.last do stripped[#stripped + 1] = strip(rows[r + 1]) end
   local text, guessed
-  if reg.first == reg.last and self.vt:cell_dim(reg.first, PREFIX_COLS) then
+  if self.vt:cell_dim(reg.first, PREFIX_COLS) then
     text, guessed = '', false -- dim placeholder ("Try ...") means an empty prompt
   else
     text, guessed = input.read_text(stripped, self.vt.cols - PREFIX_COLS)
   end
-  if text:gsub('%s', '') ~= self.shadow:gsub('%s', '') then
-    self.shadow, self.guessed = text, guessed
-  end
-  if crow >= reg.first and crow <= reg.last then
-    local off = 0
-    for i = 1, crow - reg.first do
-      off = off + input.len(stripped[i]) + (input.len(stripped[i]) >= self.vt.cols - PREFIX_COLS - 1 and 0 or 1)
-    end
+  local squeezed = text:gsub('%s', '')
+  local same = squeezed == self.shadow:gsub('%s', '')
+  local cur = self.claude_cur
+  if text == '' then
+    cur = same and cur or 0
+  elseif crow >= reg.first and crow <= reg.last then
+    local before = vim.list_slice(stripped, 1, crow - reg.first)
     local line = rows[crow + 1]
-    local from, to = line.col_bytes[PREFIX_COLS] or 0, line.col_bytes[ccol] or #line.text
-    self.claude_cur = math.min(off + input.len(line.text:sub(from + 1, to)), input.len(self.shadow))
+    local from, to = line.col_bytes[PREFIX_COLS] or #line.text, line.col_bytes[ccol] or #line.text
+    before[#before + 1] = line.text:sub(from + 1, to)
+      .. (' '):rep(ccol - math.max(vim.fn.strdisplaywidth(line.text), PREFIX_COLS))
+    cur = input.screen_cursor(same and self.shadow or text, same and cur or nil, table.concat(before, '\n'))
   end
+  if same and cur == self.claude_cur then
+    self.stale, self.seen = false, nil
+    return
+  end
+  -- Right after a submit Claude may still show the text it was sent.
+  if self.submitted and squeezed == self.submitted and idle < LAG_MS then return self:recheck(STILL_MS) end
+  local sig = ('%s\0%d\0%d'):format(text, crow, ccol)
+  if sig ~= self.seen then self.seen, self.seen_at = sig, now end
+  if idle < (self.last_alone and SETTLE_MS or LAG_MS) or now - self.seen_at < STILL_MS then
+    return self:recheck(STILL_MS)
+  end
+  if not same then self.shadow, self.guessed = text, guessed end
+  self.claude_cur, self.stale, self.seen, self.submitted = cur, false, nil, nil
 end
 
 function Session:flush()
+  -- Keys typed since the last sync are only in the buffer; redrawing would erase them.
+  if self.tainted then
+    -- The edit crossed the edge of the prompt box: drop all of it and restore the
+    -- prompt from its copy.
+    self.tainted, self.dirty_edit, self.live = false, false, {}
+  else
+    self:sync()
+  end
   local buf, vt = self.buf, self.vt
-  local win = self:win()
-  local cursor = win and api.nvim_win_get_cursor(win)
-  local rel -- cursor position relative to the prompt box
-  if cursor and self.region and cursor[1] - 1 >= self.region.start
-      and cursor[1] - 1 < self.region.start + self.region.count then
-    rel = { cursor[1] - 1 - self.region.start, cursor[2] }
-  end
-  local follow = cursor and cursor[1] - 1 >= self.hist_n
-
-  self.rendering = true
-  vim.bo[buf].modifiable = true
-
-  if self.clear_hist then
-    api.nvim_buf_set_lines(buf, 0, self.hist_n, false, {})
-    self.hist_n, self.clear_hist = 0, false
-  end
-  if #self.pending_sb > 0 then
-    local texts = {}
-    for i, line in ipairs(self.pending_sb) do texts[i] = line.text end
-    api.nvim_buf_set_lines(buf, self.hist_n, self.hist_n, false, texts)
-    for i, line in ipairs(self.pending_sb) do self:paint(self.hist_n + i - 1, line) end
-    self.hist_n = self.hist_n + #texts
-    self.pending_sb = {}
-  end
-
   local rows, texts = {}, {}
   for r = 0, vt.rows - 1 do
     rows[r + 1] = vt:row(r)
@@ -281,6 +306,54 @@ function Session:flush()
   end
   local crow, ccol = vt:cursor()
   local reg = input.find_region(texts, crow, vt.cols)
+  if reg then
+    self.no_region_since = nil
+  elseif not self.exited then
+    -- Keep the last frame until the prompt box is gone for good: a frame caught
+    -- mid-redraw would make the prompt read-only under the user's fingers.
+    self.no_region_since = self.no_region_since or uv.now()
+    if self.region and uv.now() - self.no_region_since < DIALOG_MS and #self.live > 0 then return self:recheck(DIALOG_MS / 3) end
+  end
+
+  local win = self:win()
+  local cursor = win and api.nvim_win_get_cursor(win)
+  local rel -- cursor position relative to the prompt box
+  if cursor and self.region and cursor[1] - 1 >= self.region.start
+      and cursor[1] - 1 < self.region.start + self.region.count then
+    rel = { cursor[1] - 1 - self.region.start, cursor[2] }
+  end
+  local inserting = win and win == api.nvim_get_current_win() and api.nvim_get_mode().mode:find('^i') ~= nil
+  -- Stay at the bottom while typing, or when the window already shows the end.
+  local follow = cursor and cursor[1] - 1 >= self.hist_n
+    and (inserting or vim.fn.getwininfo(win)[1].topline >= bottom_top(win))
+
+  self.rendering = true
+  vim.bo[buf].modifiable = true
+
+  if self.hist_damaged then
+    -- An edit that started in the prompt box reached the conversation: put it back.
+    self.hist_damaged = false
+    api.nvim_buf_set_lines(buf, 0, -1, false, vim.tbl_map(function(l) return l.text end, self.hist))
+    clear(buf, 0, -1)
+    for i, line in ipairs(self.hist) do self:paint(i - 1, line) end
+    self.live = {}
+  end
+  if self.clear_hist then
+    api.nvim_buf_set_lines(buf, 0, self.hist_n, false, {})
+    self.hist_n, self.hist, self.clear_hist = 0, {}, false
+  end
+  if #self.pending_sb > 0 then
+    local lines = {}
+    for i, line in ipairs(self.pending_sb) do
+      lines[i] = line.text
+      self.hist[self.hist_n + i] = { text = line.text, runs = line.runs }
+    end
+    api.nvim_buf_set_lines(buf, self.hist_n, self.hist_n, false, lines)
+    for i, line in ipairs(self.pending_sb) do self:paint(self.hist_n + i - 1, line) end
+    self.hist_n = self.hist_n + #lines
+    self.pending_sb = {}
+  end
+
   if reg then self:read_back(reg, rows, crow, ccol) end
 
   local live, region_start, region_count = {}, nil, 0
@@ -315,7 +388,9 @@ function Session:flush()
   if #live == #self.live and api.nvim_buf_line_count(buf) == h + #live then
     for i, line in ipairs(live) do
       if line.sig ~= self.live[i].sig then
-        api.nvim_buf_set_lines(buf, h + i - 1, h + i, false, { line.text })
+        if api.nvim_buf_get_lines(buf, h + i - 1, h + i, false)[1] ~= line.text then
+          api.nvim_buf_set_lines(buf, h + i - 1, h + i, false, { line.text })
+        end
         clear(buf, h + i - 1, h + i)
         self:paint(h + i - 1, line)
       end
@@ -330,10 +405,9 @@ function Session:flush()
   self.live = live
   self.region = region_start and { start = h + region_start, count = region_count } or nil
   local current = win and win == api.nvim_get_current_win()
-  local inserting = current and api.nvim_get_mode().mode:find('^i') ~= nil
 
   if self.region then
-    self.no_region_since, self.dialog = nil, false
+    self.dialog = false
     if self.dialog_insert then
       -- The dialog closed while typing into it: carry on in the prompt box.
       self.dialog_insert, rel = false, nil
@@ -342,7 +416,6 @@ function Session:flush()
     end
   elseif not self.exited then
     local now = uv.now()
-    self.no_region_since = self.no_region_since or now
     if now - self.no_region_since < DIALOG_MS then
       vim.defer_fn(function() if api.nvim_buf_is_valid(buf) then self:schedule_flush() end end, DIALOG_MS)
     elseif not self.dialog then
@@ -365,15 +438,13 @@ function Session:flush()
       local row = self.region.start + math.min(rel[1], self.region.count - 1)
       local len = #(api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or '')
       pcall(api.nvim_win_set_cursor, win, { row + 1, math.min(rel[2], len) })
-    elseif follow then
-      api.nvim_win_call(win, function()
-        local view = vim.fn.winsaveview()
-        local top = math.max(1, api.nvim_buf_line_count(buf) - api.nvim_win_get_height(win) + 1)
-        if view.topline < top then
-          view.topline = top
-          vim.fn.winrestview(view)
-        end
-      end)
+    end
+  end
+  for _, w in ipairs(vim.fn.win_findbuf(buf)) do
+    local top = bottom_top(w)
+    local now_top = vim.fn.getwininfo(w)[1].topline
+    if now_top > top or (w == win and follow and now_top < top and api.nvim_win_get_cursor(w)[1] >= top) then
+      set_top(w, top)
     end
   end
   if inserting and self.region and not self.dialog_insert and not self:cursor_in_region(win) then
@@ -415,7 +486,7 @@ function Session:claude_prompt_empty()
   for r = 0, vt.rows - 1 do texts[r + 1] = vt:row(r).text end
   local reg = input.find_region(texts, (vt:cursor()), vt.cols)
   if not reg then return false end
-  if reg.first == reg.last and vt:cell_dim(reg.first, PREFIX_COLS) then return true end
+  if vt:cell_dim(reg.first, PREFIX_COLS) then return true end
   for r = reg.first, reg.last do
     if vim.fn.strcharpart(texts[r + 1], PREFIX_COLS):find('%S') then return false end
   end
@@ -433,13 +504,17 @@ function Session:cursor_in_region(win)
 end
 
 function Session:update_modifiable()
-  if self.exited then
-    vim.bo[self.buf].modifiable = false
-    return
-  end
   -- While typing into a dialog the buffer must accept insert mode, but InsertCharPre
   -- swallows every character, so nothing actually changes.
-  vim.bo[self.buf].modifiable = self.dialog_insert or self:cursor_in_region() ~= nil
+  local on = not self.exited and (self.dialog_insert or self:cursor_in_region() ~= nil)
+  if on and not self.dialog_insert and api.nvim_get_current_buf() == self.buf
+      and api.nvim_get_mode().mode:find('^[vV\22]') then
+    -- a selection must lie in the prompt box with both ends
+    local other = vim.fn.line('v') - 1 - self.region.start
+    on = other >= 0 and other < math.max(self.region.count, 1)
+  end
+  vim.bo[self.buf].modifiable = on
+  self:block_edits(not on)
 end
 
 function Session:region_lines()
@@ -474,7 +549,7 @@ function Session:send(bytes, alone)
   -- buffer's copy cannot predict; it is stale until the next read-back.
   if alone then
     self.stale = true
-    self.queue[#self.queue + 1] = { bytes, 30 }
+    self.queue[#self.queue + 1] = { bytes, 30, true }
   else
     for _, c in ipairs(chunks(bytes, self.opts.type_chunk)) do self.queue[#self.queue + 1] = { c, 2 } end
   end
@@ -486,7 +561,7 @@ function Session:send(bytes, alone)
       self.pumping = false
       return
     end
-    local wait = item[2]
+    local wait, is_alone = item[2], item[3]
     item[2] = 0
     if wait > 2 and uv.now() - self.last_send < wait then
       return vim.defer_fn(step, wait)
@@ -495,26 +570,33 @@ function Session:send(bytes, alone)
     -- Left on an empty prompt opens Claude's agents view and sends this session to
     -- the background. It is never meant here; it only happens when the buffer's copy
     -- of the prompt is stale, so drop it once Claude has settled on an empty prompt.
-    if item[1]:find(KEY_LEFT, 1, true) and uv.now() - self.last_send > 100 and self.region
+    -- Only a write of nothing but Lefts: one that also types text has text to move in.
+    if item[1]:gsub('\27%[D', '') == '' and uv.now() - self.last_send > LAG_MS and self.region
         and self:claude_prompt_empty() then
-      item[1] = item[1]:gsub('\27%[D', '')
-      if item[1] == '' then return vim.defer_fn(step, 2) end
+      self:schedule_flush()
+      return vim.defer_fn(step, 2)
     end
     vim.fn.chansend(self.chan, item[1])
-    self.last_send = uv.now()
+    self.last_send, self.last_alone = uv.now(), is_alone
     vim.defer_fn(step, 2)
   end
   step()
 end
 
 function Session:sync()
-  if not self.region or not self.dirty_edit then return end
+  if self.tainted or not self.region or not self.dirty_edit then return end
   self.dirty_edit = false
   if self.region.count == 0 then
     self.rendering = true
     api.nvim_buf_set_lines(self.buf, self.region.start, self.region.start, false, { '' })
     self.region.count = 1
     self.rendering = false
+  end
+  local win = self:win()
+  if win and api.nvim_win_get_cursor(win)[1] - 1 == self.region.start + self.region.count then
+    -- The last line was deleted: go to the one above, as at the end of any buffer.
+    self:clamp(win)
+    self:update_modifiable()
   end
   local lines = self:region_lines()
   local new = table.concat(lines, '\n')
@@ -562,8 +644,13 @@ function Session:attach()
       else
         -- Edits outside the prompt box (e.g. a visual selection that crossed its
         -- border) are undone by redrawing everything from the emulator.
-        self.live = {}
-        vim.schedule(function() self:flush() end)
+        self.tainted = true
+        if first < self.hist_n then self.hist_damaged = true end
+        vim.schedule(function()
+          if self.destroyed then return end
+          if self.tainted then self:flush() end
+          self:hint()
+        end)
       end
     end,
     on_detach = function() self:destroy() end,
@@ -594,6 +681,16 @@ function Session:attach()
   api.nvim_create_autocmd('BufWinEnter', {
     group = self.augroup, buffer = self.buf,
     callback = function() self:setup_window(api.nvim_get_current_win()); self:resize() end,
+  })
+  api.nvim_create_autocmd('WinScrolled', {
+    group = self.augroup, callback = function()
+      for _, win in ipairs(vim.fn.win_findbuf(self.buf)) do self:pin(win) end
+    end,
+  })
+  api.nvim_create_autocmd('ModeChanged', {
+    group = self.augroup, buffer = self.buf, callback = function()
+      if not self.rendering then self:update_modifiable() end
+    end,
   })
   api.nvim_create_autocmd({ 'WinResized', 'VimResized' }, {
     group = self.augroup, callback = function() self:resize() end,
@@ -686,6 +783,74 @@ function Session:dialog_keys(on)
   end
 end
 
+--- Short message on the command line, gone by itself after a moment.
+function Session:hint()
+  local msg = self.exited and 'Claude has exited, this buffer is read-only'
+    or self.dialog and 'Read-only here: press i to type into the dialog'
+    or 'Read-only here: press i to go to the prompt'
+  self.hint_n = (self.hint_n or 0) + 1
+  local n = self.hint_n
+  api.nvim_echo({ { msg, 'Comment' } }, false, {})
+  vim.defer_fn(function()
+    if n == self.hint_n and api.nvim_get_mode().mode:find('^[niv]') then api.nvim_echo({ { '' } }, false, {}) end
+  end, HINT_MS)
+end
+
+function M.ignore_motion() end
+
+-- Keys that change text, by how they read what follows them: nothing, a motion, a character.
+local EDIT_KEYS = {
+  n = { plain = { 'x', 'X', 's', 'S', 'D', 'C', 'R', 'p', 'P', 'J', '~', 'u', 'U', '.', '&', '<C-r>', '<C-a>', '<C-x>',
+    '<Del>', 'gp', 'gP', 'gJ' },
+    motion = { 'c', 'd', '>', '<lt>', '=', '!', 'gq', 'gw', 'gu', 'gU', 'g~', 'g?' }, char = { 'r', 'gr' } },
+  x = { plain = { 'c', 'd', 'x', 'X', 's', 'S', 'D', 'C', 'R', 'p', 'P', 'J', '~', 'u', 'U', 'I', 'A', '>', '<lt>', '=',
+    '!', '<Del>', '<C-a>', '<C-x>', 'gq', 'gw', 'gu', 'gU', 'g~', 'g?', 'gp', 'gP', 'gJ' }, motion = {}, char = { 'r' } },
+}
+
+--- While the cursor is outside the prompt box, keys that change text show a hint instead
+--- of Neovim's "modifiable is off" error. The mappings only exist there, so inside the
+--- prompt box the user's own mappings apply.
+function Session:block_edits(on)
+  if not self.imap_keys or (self.blocking or false) == on then return end
+  self.blocking = on
+  for mode, kinds in pairs(EDIT_KEYS) do
+    for kind, list in pairs(kinds) do
+      for _, lhs in ipairs(list) do
+        if not on then
+          pcall(vim.keymap.del, mode, lhs, { buffer = self.buf })
+        else
+          vim.keymap.set(mode, lhs, function()
+            vim.schedule(function() self:hint() end)
+            if kind == 'char' then
+              pcall(vim.fn.getcharstr)
+            elseif kind == 'motion' then -- swallow the motion too, or `ciw` would run `i`
+              vim.go.operatorfunc = "v:lua.require'neo-claude.session'.ignore_motion"
+              return 'g@'
+            end
+            return ''
+          end, { buffer = self.buf, expr = true, nowait = not lhs:find('^g') and lhs ~= '<lt>', desc = 'neo-claude: read-only' })
+        end
+      end
+    end
+  end
+end
+
+--- Sends the prompt. Claude empties its box, so the buffer does too, right away: text
+--- typed next is a new prompt even if Claude is slow to redraw.
+function Session:submit()
+  self:sync()
+  local lines = self:region_lines()
+  local rel, col = self:cursor_in_region()
+  local before = rel and lines[rel + 1]:sub(1, col) or ''
+  self:send('\r', true)
+  -- Enter can also pick a completion (/command, @file) or, after a backslash, break the
+  -- line. Then the new text is read from the screen.
+  if self.shadow:find('^/') or before:find('@%S*$') or before:find('\\$') then return end
+  self.submitted = self.shadow:gsub('%s', '')
+  self.shadow, self.claude_cur, self.lkl, self.guessed = '', 0, 0, false
+  self:flush()
+end
+
 function Session:keymaps()
   local o = self.opts.keys
   local function map(mode, lhs, fn, expr)
@@ -700,6 +865,9 @@ function Session:keymaps()
   for _, k in ipairs({ 'a', 'A', 'i', 'I', 'o', 'O' }) do
     map('n', k, function() self:enter_insert(k) end)
   end
+
+  map('n', 'gi', function() self:enter_insert('i') end)
+  map('n', 'gI', function() self:enter_insert('I') end)
 
   -- Normal mode in a dialog: j/k move through the menu, as long as the cursor is on
   -- Claude's screen (in the history above it they move as usual).
@@ -737,10 +905,14 @@ function Session:keymaps()
       self:sync(); self:send(KEY_DOWN, true)
       return true
     end },
-    ['<Left>'] = {}, ['<Right>'] = {}, ['<Del>'] = {}, ['<Home>'] = {}, ['<End>'] = {},
+    ['<Left>'] = {}, ['<Right>'] = {}, ['<Home>'] = {}, ['<End>'] = {},
+    ['<Del>'] = { prompt = function() -- nothing to delete after the end
+      local rel, col = self:cursor_in_region()
+      return rel == self.region.count - 1 and col >= #self:region_lines()[rel + 1]
+    end },
   }
   if o.submit then
-    imaps[o.submit] = { dialog = '\r', prompt = function() self:sync(); self:send('\r', true); return true end }
+    imaps[o.submit] = { dialog = '\r', prompt = function() self:submit(); return true end }
   end
   for _, lhs in ipairs(o.passthrough.i or {}) do
     local bytes = keys.encode(config.insert_remap[lhs] or lhs)
@@ -768,6 +940,7 @@ function Session:keymaps()
     local bytes = keys.encode(lhs)
     if bytes then map('n', lhs, function() self:send(bytes, true) end) end
   end
+  self:update_modifiable()
 end
 
 M.Session = Session

@@ -58,8 +58,9 @@ function M.dialog_id(rows, cols)
 end
 
 --- Reads the prompt text from the box's rows (already stripped of the 2-column prefix).
---- Claude wraps long lines itself, so a row that reaches near the right edge is taken
---- as soft-wrapped; `guessed` reports whether any such guess was needed.
+--- Claude wraps long lines itself, at words, 2 columns short of the box width. A row
+--- whose next word would not have fit is taken as wrapped; `guessed` reports whether
+--- any such guess was needed.
 --- @param rows string[] stripped row texts
 --- @param width integer usable text width (screen cols minus prefix)
 --- @return string text, boolean guessed
@@ -68,14 +69,40 @@ function M.read_text(rows, width)
   for i, row in ipairs(rows) do
     out[#out + 1] = row
     if i < #rows then
-      if M.len(row) >= width - 1 then
+      local len, word = M.len(row), M.len(rows[i + 1]:match('^%S*'))
+      if word > 0 and len + 1 + word > width - 2 then
         guessed = true
+        -- a single word longer than a row is cut without a space
+        local cut = len >= width - 3 and M.len(row:match('%S*$')) + word > width - 3
+        if not cut and not row:find('%s$') then out[#out + 1] = ' ' end
       else
         out[#out + 1] = '\n'
       end
     end
   end
   return table.concat(out), guessed
+end
+
+--- Position in `text` that matches Claude's cursor, given what its screen shows before
+--- the cursor. Only non-blank characters are compared, because the screen does not tell
+--- blanks, line breaks and wrapping apart. `expected` wins when it agrees with them.
+--- @param text string
+--- @param expected integer? position the cursor should be at
+--- @param before string screen text before the cursor, rows joined by '\n'
+--- @return integer offset in characters
+function M.screen_cursor(text, expected, before)
+  local n = M.len((before:gsub('%s', '')))
+  local lo, hi, seen = 0, nil, 0
+  for i, ch in ipairs(M.chars(text)) do
+    if not ch:find('^%s$') then
+      if seen == n then hi = i - 1; break end
+      seen = seen + 1
+      if seen == n then lo = i end
+    end
+  end
+  hi = hi or M.len(text)
+  if expected and expected >= lo and expected <= hi then return expected end
+  return math.min(lo + #before:match('%s*$'), hi)
 end
 
 --- Character offset of (row, byte col) in a list of lines joined by '\n'.
