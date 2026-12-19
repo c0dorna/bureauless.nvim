@@ -43,6 +43,8 @@ void vterm_set_size(VTerm *vt, int rows, int cols);
 size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len);
 VTermScreen *vterm_obtain_screen(VTerm *vt);
 VTermState *vterm_obtain_state(VTerm *vt);
+void vterm_screen_set_damage_merge(VTermScreen *screen, int size);
+void vterm_screen_flush_damage(VTermScreen *screen);
 void vterm_screen_reset(VTermScreen *screen, int hard);
 void vterm_screen_enable_altscreen(VTermScreen *screen, int altscreen);
 void vterm_screen_set_callbacks(VTermScreen *screen, const VTermScreenCallbacks *cbs, void *user);
@@ -60,7 +62,8 @@ local C = ffi.C
 local osc8 = require('neo-claude.osc8')
 
 local VTERM_ATTR_URI, VTERM_VALUETYPE_INT = 13, 2
-local VTERM_PROP_CURSORVISIBLE = 1
+local VTERM_PROP_CURSORVISIBLE, VTERM_PROP_TITLE = 1, 4
+local VTERM_DAMAGE_ROW = 1
 local COLOR_INDEXED, COLOR_DEFAULT_FG, COLOR_DEFAULT_BG = 0x01, 0x02, 0x04
 
 local M = {}
@@ -93,7 +96,7 @@ end
 
 --- @param opts { rows: integer, cols: integer, on_output?: fun(s: string), on_scrollback?: fun(line: table), on_clear?: fun() }
 function M.new(opts)
-  local self = setmetatable({ rows = opts.rows, cols = opts.cols, urls = {}, url_ids = {} }, M)
+  local self = setmetatable({ rows = opts.rows, cols = opts.cols, urls = {}, url_ids = {}, lines = {} }, M)
   self.vt = ffi.gc(C.vterm_new(opts.rows, opts.cols), C.vterm_free)
   C.vterm_set_utf8(self.vt, 1)
   self.screen = C.vterm_obtain_screen(self.vt)
@@ -114,11 +117,37 @@ function M.new(opts)
   -- Claude shows the cursor only while a text field has the focus.
   self.cursor_visible = true
   self.prop_cb = ffi.cast('int (*)(int, VTermValue*, void*)', function(prop, val)
-    if prop == VTERM_PROP_CURSORVISIBLE then self.cursor_visible = val.boolean ~= 0 end
+    if prop == VTERM_PROP_CURSORVISIBLE then
+      self.cursor_visible = val.boolean ~= 0
+    elseif prop == VTERM_PROP_TITLE then
+      -- may come in pieces; `bits` is the length (30 bits), then "first" and "last" flags
+      local bits = tonumber(val.string.bits % 2 ^ 32)
+      local text = ffi.string(val.string.str, bits % 2 ^ 30)
+      self.title_part = bit.band(bits, 2 ^ 30) ~= 0 and text or (self.title_part or '') .. text
+      if bit.band(bits, 2 ^ 31) ~= 0 then self.title, self.title_part = self.title_part, nil end
+    end
     return 1
   end)
   self.cbs.settermprop = ffi.cast('void*', self.prop_cb)
+  -- Rows that change are read again; `lines` keeps the others. The callback takes a struct
+  -- of four ints by value, which LuaJIT cannot receive: it arrives in two registers, except
+  -- on Windows, where a pointer is passed.
+  -- The first row always counts: libvterm can merge a change into an empty area before it
+  -- and then report that area as still empty (\e[1J on the top row).
+  local function damage(first, last)
+    for r = first, math.max(first, last - 1) do self.lines[r] = nil end
+    return 1
+  end
+  if ffi.os == 'Windows' then
+    self.damage_cb = ffi.cast('int (*)(const int*, void*)', function(rect) return damage(rect[0], rect[1]) end)
+  else
+    self.damage_cb = ffi.cast('int (*)(uint64_t, uint64_t, void*)', function(rows)
+      return damage(tonumber(rows % 2 ^ 32), tonumber(rows / 2 ^ 32))
+    end)
+  end
+  self.cbs.damage = ffi.cast('void*', self.damage_cb)
   C.vterm_screen_set_callbacks(self.screen, self.cbs, nil)
+  C.vterm_screen_set_damage_merge(self.screen, VTERM_DAMAGE_ROW)
   C.vterm_screen_enable_altscreen(self.screen, 1)
   C.vterm_screen_reset(self.screen, 1)
   if opts.on_output then
@@ -130,7 +159,7 @@ function M.new(opts)
 end
 
 function M:close()
-  for _, k in ipairs({ 'sb_cb', 'clear_cb', 'prop_cb', 'out_cb' }) do
+  for _, k in ipairs({ 'sb_cb', 'clear_cb', 'prop_cb', 'damage_cb', 'out_cb' }) do
     if self[k] then self[k]:free(); self[k] = nil end
   end
 end
@@ -138,6 +167,8 @@ end
 function M:resize(rows, cols)
   self.rows, self.cols = rows, cols
   C.vterm_set_size(self.vt, rows, cols)
+  C.vterm_screen_flush_damage(self.screen)
+  self.lines = {}
 end
 
 local function seturl(self, url)
@@ -164,7 +195,12 @@ function M:write(data)
       seturl(self, part.url)
     end
   end
+  C.vterm_screen_flush_damage(self.screen)
 end
+
+-- These call C functions that call back into Lua, which LuaJIT does not support from
+-- compiled code. So they are only ever interpreted.
+for _, f in ipairs({ M.new, M.resize, M.write }) do jit.off(f, true) end
 
 local function color_key(self, col, is_fg)
   if bit.band(col.type, is_fg and COLOR_DEFAULT_FG or COLOR_DEFAULT_BG) ~= 0 then return nil end
@@ -237,8 +273,14 @@ function M:_cells_to_line(ncols, get)
   return { text = text:sub(1, keep), runs = runs, col_bytes = col_bytes }
 end
 
---- One screen row as a line table (see `_cells_to_line`).
+--- One screen row as a line table (see `_cells_to_line`). The same table is returned until
+--- the row changes, so do not write to its fields.
 function M:row(r)
+  if not self.lines[r] then self.lines[r] = self:_read_row(r) end
+  return self.lines[r]
+end
+
+function M:_read_row(r)
   scratch_pos.row = r
   return self:_cells_to_line(self.cols, function(c)
     scratch_pos.col = c

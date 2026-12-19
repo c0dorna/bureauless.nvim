@@ -544,9 +544,10 @@ function Session:flush()
       local line = rows[r + 1]
       if r == crow and self.dialog and vt.cursor_visible then
         -- blanks typed at the end of a search field, so the cursor has where to stand
-        line.text = line.text .. (' '):rep(ccol - vim.fn.strdisplaywidth(line.text))
+        local blanks = (' '):rep(ccol - vim.fn.strdisplaywidth(line.text))
+        line = { text = line.text .. blanks, runs = line.runs, col_bytes = line.col_bytes }
       end
-      line.sig = line_sig(line)
+      line.sig = line.sig or line_sig(line)
       live[#live + 1] = line
       r = r + 1
     end

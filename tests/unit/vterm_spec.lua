@@ -51,4 +51,39 @@ return {
     t.ok(vt:cell_dim(0, 0))
     vt:close()
   end,
+  ['rows kept from before match the screen after any output'] = function(t)
+    math.randomseed(7)
+    local vt = vterm.new({ rows = 12, cols = 30 })
+    local n = math.random
+    local ops = {
+      function() return ('\27[%d;%dH'):format(n(12), n(30)) end,
+      function() return ('word é 漢字 '):rep(n(3)) end,
+      function() return '\27[' .. n(0, 2) .. 'J' end,
+      function() return '\27[' .. n(0, 2) .. 'K' end,
+      function() return '\27[' .. n(4) .. ({ 'L', 'M', 'P', '@', 'S', 'T', 'X' })[n(7)] end,
+      function() return ('\r\n'):rep(n(4)) end,
+      function() return ('\27[%d;%dr'):format(n(5), n(6, 12)) end,
+      function() return '\27[' .. n(0, 9) .. 'm' end,
+      function() return '\27]8;;https://x.y/' .. n(9) .. '\27\\link\27]8;;\27\\' end,
+      function() return ({ '\27[?1049h', '\27[?1049l', '\27M', '\27D' })[n(4)] end,
+    }
+    for i = 1, 3000 do
+      vt:write(ops[n(#ops)]())
+      if i % 500 == 0 then vt:resize(n(8, 14), n(20, 40)) end
+      if i % 3 == 0 then
+        for r = 0, vt.rows - 1 do t.eq(vt:_read_row(r), vt:row(r), 'step ' .. i .. ', row ' .. r) end
+      end
+    end
+    vt:close()
+  end,
+  ['the window title is kept, also when it comes in pieces'] = function(t)
+    local vt = vterm.new({ rows = 2, cols = 10 })
+    vt:write('\27]0;✳ fir')
+    t.eq(nil, vt.title)
+    vt:write('st\7')
+    t.eq('✳ first', vt.title)
+    vt:write('\27]0;second\7')
+    t.eq('second', vt.title)
+    vt:close()
+  end,
 }
