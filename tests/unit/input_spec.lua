@@ -40,6 +40,13 @@ return {
   ['plan: cursor move only'] = function(t)
     t.eq(K.left:rep(3), input.plan('abcdef', 6, 'abcdef', 3))
   end,
+  ['find_region: a box taller than the screen starts on the first row'] = function(t)
+    local rule = ('─'):rep(40)
+    local rows = { '  line 30', '  line 31', rule, '  ⏸ manual mode on' }
+    t.eq(nil, input.find_region(rows, 1, 40))
+    t.eq({ first = 0, last = 1, cut = true }, input.find_region(rows, 1, 40, true))
+    t.eq({ first = 1, last = 1 }, input.find_region({ rule, '❯ x', rule }, 1, 40, true))
+  end,
   ['plan: no change, no keys'] = function(t)
     t.eq('', input.plan('abc', 1, 'abc', 1))
   end,

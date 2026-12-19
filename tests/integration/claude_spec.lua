@@ -343,6 +343,27 @@ return {
     t.ok(vim.wait(3000, function() return session.region ~= nil end, 50), 'still open')
     t.eq('', wait_prompt(''))
   end,
+  ['7p a prompt taller than the window stays the prompt'] = function(t)
+    setup(t)
+    local lines = {}
+    for i = 1, 45 do lines[i] = ('line %02d'):format(i) end
+    feed('i<Esc>', 0)
+    for _, l in ipairs(lines) do feed('A' .. l .. '<C-j><Esc>', 40) end
+    feed('Alast<Esc>', 2500)
+    t.ok(session.region and not session.dialog, 'taken for a dialog')
+    t.eq(46, session.region.count)
+    feed('5kA!<Esc>', 1500) -- moving must not reach Claude's prompt history
+    lines[41] = lines[41] .. '!'
+    lines[46] = 'last'
+    fake.on(table.concat(lines, '\n'), { { text = 'all lines arrived' } })
+    feed('A<CR><Esc>')
+    t.ok(vim.wait(8000, function()
+      for r = 0, session.vt.rows - 1 do
+        if session.vt:row(r).text:find('all lines arrived', 1, true) then return true end
+      end
+    end, 50), 'the prompt was not sent as typed')
+    t.eq('', wait_prompt(''))
+  end,
   ['8 links open with <CR>, and history is kept'] = function(t)
     setup(t)
     local url = 'https://example.com/neo-claude-test'

@@ -36,8 +36,10 @@ end
 --- @param rows string[] screen row texts, 1-based list for screen rows 0..n-1
 --- @param cursor_row integer 0-based cursor row
 --- @param cols integer screen width
---- @return { first: integer, last: integer }? 0-based inclusive content rows
-function M.find_region(rows, cursor_row, cols)
+--- @param tall boolean? the box may be taller than the screen: without a rule above the
+--- cursor, it starts on the first row and is `cut`
+--- @return { first: integer, last: integer, cut: true? }? 0-based inclusive content rows
+function M.find_region(rows, cursor_row, cols, tall)
   local top, bottom
   for r = cursor_row - 1, 0, -1 do
     local row = rows[r + 1] or ''
@@ -46,6 +48,7 @@ function M.find_region(rows, cursor_row, cols)
   for r = cursor_row + 1, #rows - 1 do
     if is_rule(rows[r + 1] or '', cols) then bottom = r; break end
   end
+  if tall and not top and bottom then return { first = 0, last = bottom - 1, cut = true } end
   if not top or not bottom or bottom - top < 2 then return nil end
   return { first = top + 1, last = bottom - 1 }
 end

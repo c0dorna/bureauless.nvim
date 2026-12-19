@@ -437,7 +437,9 @@ end
 --- start: some have a label Claude types after, which cannot be edited.
 function Session:locate(texts, crow, ccol)
   local vt = self.vt
-  local reg = input.find_region(texts, crow, vt.cols)
+  -- A prompt taller than the screen has its top scrolled off.
+  local tall = vt.cursor_visible and self.region and not self.region.field
+  local reg = input.find_region(texts, crow, vt.cols, tall)
   if reg then
     reg.prefix, reg.key = PREFIX_COLS, 'prompt'
     return reg
@@ -517,6 +519,7 @@ end
 --- or move the insertion point. Returns true when the text was taken over from Claude.
 function Session:read_back(reg, rows, crow, ccol)
   if #self.queue > 0 or self.dirty_edit then return end
+  if reg.cut then return end -- only part of the text is on the screen
   local now = uv.now()
   local idle = now - self.last_send
   if idle < SETTLE_MS then return self:recheck(SETTLE_MS - idle + 10) end
@@ -910,19 +913,19 @@ function Session:screen_text()
   end
   local crow, ccol = vt:cursor()
   local reg = self:locate(texts, crow, ccol)
-  return reg and (self:read_screen(reg, rows, crow, ccol))
+  return reg and (self:read_screen(reg, rows, crow, ccol)), reg and reg.cut
 end
 
 function Session:claude_prompt_empty()
-  local text = self:screen_text()
-  return text ~= nil and not text:find('%S')
+  local text, cut = self:screen_text()
+  return not cut and text ~= nil and not text:find('%S')
 end
 
 --- Whether Claude has drawn `text` (without blanks) in its prompt box. Long text may be
 --- shown as a placeholder.
 function Session:shows(text)
-  local now = self:screen_text()
-  return now ~= nil and (now:gsub('%s', '') == text or now:find('[Pasted text', 1, true) ~= nil)
+  local now, cut = self:screen_text()
+  return cut or now ~= nil and (now:gsub('%s', '') == text or now:find('[Pasted text', 1, true) ~= nil)
 end
 
 -- Prompt box editing ---------------------------------------------------------------
