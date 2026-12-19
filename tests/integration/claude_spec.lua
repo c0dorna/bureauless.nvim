@@ -178,7 +178,7 @@ return {
   ['7g edit keys outside the prompt only show a hint'] = function(t)
     setup(t)
     local before = api.nvim_buf_get_lines(session.buf, 0, -1, false)
-    for _, keys in ipairs({ 'x', 'dd', 'ciw', 'p', 'vd<Esc>' }) do
+    for _, keys in ipairs({ 'x', 'dd', 'ciw', 'p', 'vd<Esc>', 'K' }) do
       api.nvim_win_set_cursor(0, { 1, 0 })
       api.nvim_exec_autocmds('CursorMoved', { buffer = session.buf })
       vim.v.errmsg = ''

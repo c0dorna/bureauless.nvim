@@ -76,7 +76,13 @@ function M.open(args)
   local bo = vim.bo[self.buf]
   bo.bufhidden, bo.swapfile, bo.undolevels = 'hide', false, -1
   bo.textwidth, bo.formatoptions, bo.autoindent = 0, '', false -- the prompt holds exactly what was typed
-  api.nvim_buf_set_name(self.buf, ('neo-claude://%d/%s'):format(self.buf, vim.fn.getcwd()))
+  -- Completion plugins would mix their suggestions into the prompt, and Copilot would
+  -- receive the conversation.
+  vim.b[self.buf].copilot_enabled = false
+  local n = 1
+  while not pcall(api.nvim_buf_set_name, self.buf, n == 1 and 'NeoClaude' or 'NeoClaude ' .. n) and n < 100 do
+    n = n + 1
+  end
   local win = api.nvim_get_current_win()
   api.nvim_win_set_buf(win, self.buf)
   self:setup_window(win)
@@ -868,6 +874,8 @@ function Session:keymaps()
 
   map('n', 'gi', function() self:enter_insert('i') end)
   map('n', 'gI', function() self:enter_insert('I') end)
+  -- Looking up the word under the cursor has nothing to look in here.
+  map({ 'n', 'x' }, 'K', function() end)
 
   -- Normal mode in a dialog: j/k move through the menu, as long as the cursor is on
   -- Claude's screen (in the history above it they move as usual).

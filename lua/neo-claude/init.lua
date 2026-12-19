@@ -28,9 +28,17 @@ function M.reload()
   require('neo-claude.config').setup(opts)
   for _, t in ipairs(todo) do
     if t.win and api.nvim_win_is_valid(t.win) then
-      api.nvim_win_call(t.win, function() require('neo-claude.session').open(t.args) end)
+      api.nvim_win_call(t.win, function()
+        -- The old buffer goes first, so the new one can take its name.
+        local tmp = api.nvim_create_buf(false, true)
+        vim.bo[tmp].bufhidden = 'wipe'
+        api.nvim_win_set_buf(t.win, tmp)
+        pcall(api.nvim_buf_delete, t.buf, { force = true })
+        require('neo-claude.session').open(t.args)
+      end)
+    else
+      pcall(api.nvim_buf_delete, t.buf, { force = true })
     end
-    pcall(api.nvim_buf_delete, t.buf, { force = true })
   end
 end
 
