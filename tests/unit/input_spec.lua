@@ -77,7 +77,9 @@ return {
     local rows = { ('─'):rep(40), '  Resume session', '  ⌕ zq', '  esc to clear', ('─'):rep(31) .. ' a title ─', '' }
     t.eq(nil, input.find_region(rows, 2, 40))
     t.eq('  Resume session', input.dialog_id(rows, 40))
-    t.eq(0, input.find_menu(rows, 40).top)
+    t.eq(nil, input.find_selected(rows, 40))
+    rows[3] = '❯ 1. Yes'
+    t.eq(2, input.find_selected(rows, 40))
   end,
   ['read_text: newline vs soft wrap'] = function(t)
     t.eq({ 'abc\ndef', false }, { input.read_text({ 'abc', 'def' }, 10) })

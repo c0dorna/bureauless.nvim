@@ -31,30 +31,29 @@ With lazy.nvim:
 
 `:NeoClaude [args]` starts Claude Code in the current window. Arguments go to `claude`, e.g. `:NeoClaude --model haiku` or `:NeoClaude --resume`.
 
+There are only Neovim's own modes. Normal mode moves around, insert mode talks to Claude:
+
+| | Normal mode | Insert mode |
+|---|---|---|
+| Prompt box | Every motion, scrolling, search, yank, in the whole buffer | Types the prompt; the cursor stays in the box |
+| Question, permission prompt, menu | The same; nothing is picked by accident | Arrow keys pick an option, `<CR>` confirms |
+| ...with a text field in focus | The same, and the field can be edited like any text | Types into the field; `<Up>` and `<Down>` at its edges go to the other options |
+
+The plugin never changes the mode: when Claude opens or closes a dialog, you stay in the one you are in.
+
 | Mode | Key | Action |
 |---|---|---|
 | normal | `a` `A` `i` `I` `o` `O` | Insert in the prompt box, from the last known position when the cursor is elsewhere |
 | normal | `<CR>` | Open the link under the cursor, otherwise the normal `<CR>` |
-| insert (prompt box) | `<CR>` | Send the prompt |
-| normal, insert | `<C-c>` | Interrupt Claude |
-| normal, insert | `<S-Tab>` `<M-p>` `<M-t>` | Passed to Claude (mode cycle, model picker, thinking) |
-| insert (prompt box) | `<Tab>` `<C-n>` `<C-p>` | Passed to Claude (completion, menu down/up) |
+| insert | `<CR>` | Send the prompt, confirm in a dialog |
+| insert | `<Up>` `<Down>` | Move in the prompt; on its first or last line, recall Claude's prompt history. In a dialog, pick an option |
+| normal, insert | `<C-c>` | Interrupt Claude, close a dialog |
+| normal, insert | `<S-Tab>` `<M-p>` `<M-t>` | Passed to Claude (mode cycle, model picker, thinking). In a dialog only from insert mode |
+| insert | `<Tab>` | Passed to Claude (completion) |
 
-Insert mode inside the prompt box never leaves it: backspace at its start does nothing, and `<Up>` on its first line or `<Down>` on its last go to Claude, which recalls its prompt history.
+In a dialog, other keys typed in insert mode go to Claude too: option numbers, `<Space>` to toggle, ctrl chords, the text of a search field such as the one in `/resume`. Without a text field the cursor is hidden (needs `termguicolors`), and `j`, `k`, `<C-n>` and `<C-p>` do nothing, since Claude would take them for arrow keys.
 
-When Claude shows a dialog or menu instead of the prompt box (permission prompts, `/resume`, `/model`...), you land in normal mode:
-
-| Mode | Key | Action |
-|---|---|---|
-| normal | `j` `k` `<Down>` `<Up>` | Move through the menu while the cursor is on its options; elsewhere, and up from the first option, they move the cursor as usual |
-| normal | `<CR>` | Select |
-| normal | `a` `i`... | Type into the dialog (a search field, numbered choices): characters, arrows, `<BS>`, `<CR>` and ctrl chords go to Claude |
-| insert | your usual way out (`<Esc>`, `jk`...) | Back to normal mode in the dialog |
-| normal, insert | `<C-c>` | Esc for Claude: clears the search, then closes the dialog |
-
-A free text option that is selected ("Type something else" in a question) is edited like the prompt box: motions, operators, registers and insert mode mappings all work in it. `<CR>` in insert mode sends the answer.
-
-When the dialog closes while you type into it, you continue in the prompt box.
+When a dialog comes up while you are typing, it ignores your keys until you pause for a moment, so that they cannot answer a question you have not read.
 
 ## Configuration
 
@@ -73,13 +72,15 @@ require('neo-claude').setup({
     esc_interrupts = false, -- also interrupt with <Esc> in normal mode
     passthrough = {
       n = { '<S-Tab>', '<M-p>', '<M-t>' },
-      i = { '<S-Tab>', '<M-p>', '<M-t>', '<Tab>', '<C-n>', '<C-p>' },
+      i = { '<S-Tab>', '<M-p>', '<M-t>', '<Tab>' },
     },
   },
   redraw_interval = 16,
   type_chunk = 64,
 })
 ```
+
+Add `'<C-n>'` and `'<C-p>'` to `passthrough.i` to move through Claude's menus and prompt history with them as well.
 
 `<C-j>` and `<M-CR>` start a new line in any terminal. `<S-CR>` and `<C-CR>` only work where the terminal tells them apart from `<CR>`; inside tmux that needs `set -s extended-keys on`.
 

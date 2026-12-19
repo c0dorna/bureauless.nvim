@@ -25,7 +25,7 @@ M.defaults = {
     --- buffer, `i` in insert mode inside the prompt box.
     passthrough = {
       n = { '<S-Tab>', '<M-p>', '<M-t>' },
-      i = { '<S-Tab>', '<M-p>', '<M-t>', '<Tab>', '<C-n>', '<C-p>' },
+      i = { '<S-Tab>', '<M-p>', '<M-t>', '<Tab>' },
     },
   },
   --- Milliseconds between screen refreshes while Claude is drawing.
@@ -35,7 +35,8 @@ M.defaults = {
   type_chunk = 64,
 }
 
---- `<C-n>`/`<C-p>` in insert mode move through Claude's menus.
+--- What `<C-n>`/`<C-p>` send when added to `passthrough.i`: they move through Claude's menus
+--- and its prompt history.
 M.insert_remap = { ['<C-n>'] = '<Down>', ['<C-p>'] = '<Up>' }
 
 M.options = vim.deepcopy(M.defaults)

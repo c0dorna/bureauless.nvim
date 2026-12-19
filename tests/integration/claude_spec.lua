@@ -41,7 +41,7 @@ local function setup(t)
     'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_MODEL' }) do
     vim.env[k] = nil
   end
-  require('neo-claude').setup({ cmd = { 'claude', '--model', 'haiku', '--name', 'a title' }, env = fake.env() })
+  require('neo-claude').setup({ cmd = { 'claude', '--model', 'haiku', '--name', 'a title', '--permission-mode', 'default' }, env = fake.env() })
   session = require('neo-claude').open()
   t.ok(vim.wait(20000, function() return session.region ~= nil end, 100), 'prompt box never appeared')
   vim.wait(500)
@@ -97,7 +97,7 @@ return {
     feed('cc<Esc>')
     t.eq('', wait_prompt(''))
   end,
-  ['7b dialogs take j/k and typing, and the prompt comes back after'] = function(t)
+  ['7b a dialog search field takes typing, and the prompt comes back after'] = function(t)
     setup(t)
     feed('i/resume<CR><Esc>')
     t.ok(vim.wait(8000, function() return session.dialog end, 50), 'the /resume list never became a dialog')
@@ -105,18 +105,6 @@ return {
       for r = 0, session.vt.rows - 1 do
         if session.vt:row(r).text:find(s, 1, true) then return r end
       end
-    end
-    -- j moves the selection when the list has more than one entry (not on a fresh machine)
-    local entries = 0
-    for r = 0, session.vt.rows - 1 do
-      if session.vt:row(r).text:find(' ago', 1, true) then entries = entries + 1 end
-    end
-    local sel = screen_has('  ❯ ')
-    if sel and entries > 1 then
-      feed('j')
-      t.ok(vim.wait(3000, function() return screen_has('  ❯ ') ~= sel end, 50), 'j did not move the selection')
-      feed('k')
-      t.ok(vim.wait(3000, function() return screen_has('  ❯ ') == sel end, 50), 'k did not move it back')
     end
     feed('izq<Esc>')
     t.ok(vim.wait(3000, function() return screen_has('zq') end, 50), 'typing did not reach the dialog search')
@@ -323,18 +311,19 @@ return {
       header = 'Color', multiSelect = false, options = { { label = 'Red', description = 'Like a rose' },
         { label = 'Blue', description = 'Like the sky' } } } } } } })
     feed('iask me<CR><Esc>')
-    t.ok(vim.wait(60000, function() return session.menu and session.menu.first end, 100), 'no question appeared')
+    local function option() return session.selected and session.live[session.selected + 1].text:match('❯ *(%d)') end
+    local function selects(n) return vim.wait(3000, function() return option() == n end, 20) end
+    t.ok(vim.wait(20000, function() return option() end, 50), 'no question appeared')
     vim.wait(500)
-    local function row() return api.nvim_win_get_cursor(0)[1] - 1 - session.hist_n end
-    t.eq(session.menu.sel, row(), 'cursor is on the selected option')
-    local top = row()
-    feed('k')
-    t.eq(top - 1, row(), 'k above the first option moves the cursor')
-    feed('j')
-    t.eq(top, row())
-    feed('j')
-    t.ok(row() > top and session.menu.sel == row(), 'j moves the selection and the cursor with it')
-    feed('j')
+    feed('jk<CR>')
+    t.eq('1', option(), 'normal mode leaves the question alone')
+    feed('ijk<Esc>')
+    t.eq('1', option(), 'letters do not pick an option')
+    feed('i<Down><Esc>')
+    t.ok(selects('2'), 'down did not move the selection')
+    feed('i<Up><Esc>')
+    t.ok(selects('1'), 'up did not move the selection')
+    feed('i<Down><Down><Esc>')
     t.ok(vim.wait(2000, function() return session.region and session.region.field end, 50), 'no field')
     feed('ione two <Esc>')
     t.eq('one two ', session:region_lines()[1])
@@ -360,9 +349,13 @@ return {
     shows(long)
     -- leave the field and come back: the text is still there
     feed('kk')
-    t.ok(vim.wait(2000, function() return not session.region end, 50), 'k on the first line did not leave the field')
-    feed('j')
-    t.ok(vim.wait(2000, function() return session.region ~= nil end, 50), 'j did not come back')
+    t.ok(session.region and session.region.field, 'motions must not leave the field')
+    api.nvim_win_set_cursor(0, { session.region.start + 1, 0 })
+    feed('0')
+    feed('i<Up><Esc>')
+    t.ok(selects('2'), 'up on the first line did not leave the field')
+    feed('i<Down><Esc>')
+    t.ok(vim.wait(2000, function() return session.region ~= nil end, 50), 'down did not come back')
     shows(long)
     session:send('\27', true)
     t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
@@ -372,5 +365,30 @@ return {
     feed('dd')
     feed('dd')
     t.eq('', wait_prompt(''))
+  end,
+  ['9a a permission prompt waits for the draft, then takes the answer'] = function(t)
+    setup(t)
+    local file = vim.fn.tempname()
+    fake.on('make a file', { { text = 'Making it.', pause = 300 },
+      { tool = 'Bash', input = { command = 'touch ' .. file, description = 'Create a file' } } })
+    feed('imake a file<CR><Esc>', 50)
+    feed('i1<Esc>')
+    local function asks()
+      for r = 0, session.vt.rows - 1 do
+        if session.vt:row(r).text:find('Do you want to proceed?', 1, true) then return true end
+      end
+    end
+    t.ok(vim.wait(10000, asks, 50), 'no permission prompt')
+    feed('A 1 2<Esc>')
+    t.eq('1 1 2', wait_prompt('1 1 2')) -- Claude keeps the prompt box in use while it holds text
+    t.eq(0, vim.fn.filereadable(file), 'typing answered the permission prompt')
+    feed('cc<Esc>')
+    t.ok(vim.wait(5000, function() return session.dialog end, 50), 'the permission prompt did not take over')
+    vim.wait(500)
+    feed('j1<CR>')
+    t.eq(0, vim.fn.filereadable(file), 'normal mode answered the permission prompt')
+    feed('i1<Esc>')
+    t.ok(vim.wait(5000, function() return vim.fn.filereadable(file) == 1 end, 50), '1 did not allow it')
+    t.ok(vim.wait(5000, function() return session.region ~= nil end, 50), 'the prompt box did not come back')
   end,
 }

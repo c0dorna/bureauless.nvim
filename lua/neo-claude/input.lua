@@ -109,27 +109,11 @@ function M.find_field(rows, crow, ccol, known)
   return { first = first, last = last, prefix = prefix, num = num }
 end
 
---- The menu of the dialog on screen. `sel` is the row of its "❯" marker; `first` and
---- `last` bound the numbered options, when it has any; `top` is the rule above it.
---- @return { top: integer, sel: integer?, first: integer?, last: integer? }?
-function M.find_menu(rows, cols)
-  local top = dialog_top(rows, cols)
-  if not top then return nil end
-  top = top - 1
-  local menu = { top = top }
-  for r = top + 1, #rows - 1 do
-    local row = rows[r + 1]
-    local marked = row:find('^%s*❯') ~= nil
-    if marked then menu.sel = menu.sel or r end
-    if row:find('^%s*%d+%.%s') or row:find('^%s*❯%s*%d+%.%s') then
-      menu.first, menu.last = menu.first or r, r
-    end
+--- 0-based row of the "❯" marker in the dialog on screen, if it has one.
+function M.find_selected(rows, cols)
+  for r = dialog_top(rows, cols) or #rows, #rows - 1 do
+    if rows[r + 1]:find('^%s*❯') then return r end
   end
-  if menu.last then
-    menu.last = math.max(menu.last, menu.sel or 0)
-    while (rows[menu.last + 2] or ''):find('%S') do menu.last = menu.last + 1 end
-  end
-  return menu
 end
 
 --- Reads the prompt text from the box's rows (already stripped of the 2-column prefix).

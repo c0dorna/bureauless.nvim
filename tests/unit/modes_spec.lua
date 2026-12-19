@@ -1,0 +1,151 @@
+-- Modes and dialogs, from a stand-in for Claude: a shell script that draws a prompt box
+-- or a dialog and writes down the keys it gets. A second Neovim runs the plugin, because
+-- only a Neovim with a user interface stays in insert mode between keys.
+local root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h')
+
+-- Keys P, X, Y and S come from the test and change the screen; they are not recorded.
+local SCRIPT = [[
+stty raw -echo
+rule=$(printf '─%.0s' $(seq 80))
+draw() { printf '\033[?2026h\033[H\033[2J%b\033[?2026l' "$1"; }
+prompt() { draw "chat\r\n$rule\r\n❯ \r\n$rule\r\n  footer\033[3;3H\033[?25h"; }
+options() { draw "chat\r\n$rule\r\n $1\r\n\r\n❯ 1. Yes\r\n  2. No\r\n\r\nEsc to cancel\033[5;3H\033[?25l"; }
+search() { draw "chat\r\n$rule\r\n Search\r\n\r\n ⌕ \r\n\r\nEsc to cancel\033[5;4H\033[?25h"; }
+prompt
+while IFS= read -rsn1 k; do
+  case $k in
+    P) prompt ;; X) options 'First?' ;; Y) options 'Second?' ;; S) search ;;
+    *) printf '%q\n' "$k" >> "$LOG" ;;
+  esac
+done
+]]
+
+local function start(t)
+  local log = vim.fn.tempname()
+  local ch = vim.fn.jobstart({ vim.v.progpath, '--embed', '--clean' }, { rpc = true })
+  local e = {}
+  local function rpc(...) return vim.rpcrequest(ch, ...) end
+  function e.lua(code, ...) return rpc('nvim_exec_lua', code, { ... }) end
+  function e.keys(k, ms) rpc('nvim_input', k); vim.wait(ms or 60) end
+  function e.screen(k) e.lua('vim.fn.chansend(S.chan, ...)', k); vim.wait(350) end
+  function e.mode() return rpc('nvim_get_mode').mode end
+  function e.hidden() return rpc('nvim_get_option_value', 'guicursor', {}):find('Hidden') ~= nil end
+  --- Keys Claude got since the last call, arrows as one.
+  function e.sent()
+    vim.wait(120)
+    local f = io.open(log)
+    local text = f and f:read('a') or ''
+    if f then f:close(); os.remove(log) end
+    return (text:gsub("%$'\\E'\n\\%[\n(%u)\n", '<%1>'):gsub("''\n", '<CR>'):gsub("%$'\\r'\n", '<CR>')
+      :gsub("%$'\\E'\n", '<Esc>'):gsub("%$'\\(%d+)'\n", '<%1>'):gsub('\n', ''))
+  end
+  function e.stop() vim.fn.jobstop(ch) end
+  rpc('nvim_ui_attach', 80, 20, {})
+  e.lua([[
+    vim.opt.rtp:prepend((...))
+    vim.keymap.set('i', 'jk', '<Esc>')
+    vim.o.timeoutlen = 200
+    require('neo-claude').setup({ cmd = { 'bash', '-c', (select(2, ...)) }, env = { LOG = (select(3, ...)) } })
+    S = require('neo-claude').open()
+  ]], root, SCRIPT, log)
+  t.ok(vim.wait(5000, function() return e.lua('return S.region ~= nil') end, 20), 'no prompt box')
+  return e
+end
+
+local function with(fn)
+  return function(t)
+    local e = start(t)
+    local ok, err = xpcall(fn, debug.traceback, t, e)
+    e.stop()
+    if not ok then error(err, 0) end
+  end
+end
+
+return {
+  ['insert mode stays on when a dialog opens, changes and closes'] = with(function(t, e)
+    e.keys('i')
+    for _, screen in ipairs({ 'X', 'Y', 'S', 'X', 'P' }) do
+      e.screen(screen)
+      t.eq('i', e.mode(), screen)
+      t.eq(screen == 'X' or screen == 'Y', e.hidden(), 'hidden cursor on ' .. screen)
+    end
+    e.keys('x')
+    t.eq('x', e.sent())
+    t.eq('x', e.lua('return vim.api.nvim_get_current_line()'))
+  end),
+  ['normal mode moves in a dialog and sends nothing'] = with(function(t, e)
+    e.keys('i<Esc>')
+    e.screen('X')
+    t.eq('n', e.mode())
+    t.eq('❯ 1. Yes', e.lua('return vim.api.nvim_get_current_line()'))
+    e.keys('k')
+    t.eq('', e.lua('return vim.api.nvim_get_current_line()'))
+    for _, k in ipairs({ 'j', 'j', 'k', '<Down>', '<Up>', '<CR>', '<S-Tab>', 'x', 'gg' }) do e.keys(k) end
+    t.eq(1, e.lua('return vim.fn.line(".")'))
+    t.eq('', e.sent())
+    t.eq(false, e.hidden())
+  end),
+  ['insert mode picks options with the arrow keys only'] = with(function(t, e)
+    e.screen('X')
+    e.keys('i')
+    t.eq(true, e.hidden())
+    for _, k in ipairs({ '<Down>', '<C-n>', '<C-p>', '<Up>', '2', '<CR>' }) do e.keys(k) end
+    e.keys('j', 300) -- long enough for the jk mapping to give up
+    e.keys('k', 300)
+    t.eq('<B><A>2<CR>', e.sent())
+    e.keys('jk')
+    t.eq('n', e.mode())
+    t.eq(false, e.hidden())
+    t.eq('', e.sent())
+  end),
+  ['jk writes and sends nothing wherever it is typed'] = with(function(t, e)
+    for _, screen in ipairs({ 'P', 'X', 'S' }) do
+      e.screen(screen)
+      for _ = 1, 3 do
+        e.keys('i')
+        t.eq('i', e.mode(), screen)
+        e.keys('j', 40)
+        e.keys('k')
+        t.eq('n', e.mode(), screen)
+      end
+      t.eq('', e.sent(), screen)
+    end
+  end),
+  ['every letter reaches a search field'] = with(function(t, e)
+    e.screen('S')
+    e.keys('i')
+    e.keys('j', 300)
+    e.keys('k', 300)
+    e.keys('q')
+    t.eq('jkq', e.sent())
+  end),
+  ['typing does not answer a dialog that opens meanwhile'] = with(function(t, e)
+    e.keys('i')
+    e.keys('a')
+    e.lua('vim.fn.chansend(S.chan, "X")')
+    for _ = 1, 12 do e.keys('1', 40) end
+    e.keys('<CR>', 40)
+    t.eq('a', e.sent():match('^a1*$') and 'a' or 'more')
+    t.eq(true, e.lua('return S.dialog'))
+    vim.wait(500) -- the pause
+    e.keys('2')
+    t.eq('2', e.sent())
+    -- the same when one dialog replaces another, except after an answer
+    e.lua('S.own_at = nil; vim.fn.chansend(S.chan, "Y")')
+    vim.wait(200)
+    e.keys('1')
+    t.eq('', e.sent())
+    vim.wait(500)
+    e.keys('<CR>')
+    e.lua('vim.fn.chansend(S.chan, "X")')
+    vim.wait(200)
+    e.keys('1')
+    t.eq('<CR>1', e.sent())
+  end),
+  ['keys for a dialog that closed do not reach the prompt'] = with(function(t, e)
+    e.screen('X')
+    e.keys('i')
+    e.lua('S.last_send = vim.uv.now() S:send("\27[A", true) S.where = "prompt"')
+    t.eq('', e.sent())
+  end),
+}
