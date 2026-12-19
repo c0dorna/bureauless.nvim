@@ -7,7 +7,8 @@ local function apply(text, cur, keys)
   local chars = input.chars(text)
   local i = 1
   while i <= #keys do
-    if keys:sub(i, i + 2) == K.left then cur = math.max(cur - 1, 0); i = i + 3
+    if keys:find('^\27%[20[01]~', i) then i = i + 6 -- a paste: its text is typed below
+    elseif keys:sub(i, i + 2) == K.left then cur = math.max(cur - 1, 0); i = i + 3
     elseif keys:sub(i, i + 2) == K.right then cur = math.min(cur + 1, #chars); i = i + 3
     elseif keys:sub(i, i) == K.backspace then
       if cur > 0 then table.remove(chars, cur); cur = cur - 1 end
@@ -39,6 +40,42 @@ return {
   end,
   ['plan: cursor move only'] = function(t)
     t.eq(K.left:rep(3), input.plan('abcdef', 6, 'abcdef', 3))
+  end,
+  ['plan: text put at once goes as a paste'] = function(t)
+    local old, new = 'ab', 'a\none\ntwo\nb'
+    local k = input.plan(old, 1, new, 8)
+    t.ok(k:find('^\27%[200~[^\27]+\27%[201~'), k)
+    t.eq({ new, 8 }, { apply(old, 1, k) })
+    t.eq(false, input.has_paste(input.plan('ab', 1, 'a\nb', 2))) -- a line break on its own
+    t.ok(input.has_paste(input.plan('', 0, ('x'):rep(17), 17)))
+    t.eq(false, input.has_paste(input.plan('', 0, ('x'):rep(16), 16)))
+  end,
+  ['a placeholder for a paste is one character'] = function(t)
+    local text = 'a [Pasted text #2 +29 lines]b[Image #1] [Pasted text #13][x]'
+    t.eq({ 'a', ' ', '[Pasted text #2 +29 lines]', 'b', '[Image #1]', ' ', '[Pasted text #13]', '[', 'x', ']' }, input.chars(text))
+    t.eq(10, input.len(text))
+    local lines = { 'é [Pasted text #1]z' }
+    t.eq(2, input.offset(lines, 0, 4)) -- inside the placeholder: before it
+    t.eq(3, input.offset(lines, 0, 19))
+    t.eq({ 0, 19 }, { input.position(lines, 3) })
+    -- Backspace after a placeholder deletes all of it, as in Claude
+    local k = input.plan('x[Pasted text #1]y', 2, 'xy', 1)
+    t.eq(K.backspace, k)
+    t.eq(2, input.screen_cursor('x[Pasted text #1]y', nil, 'x[Pasted text #1]'))
+  end,
+  ['mend: an edit inside a placeholder is made as Claude would'] = function(t)
+    local P = '[Pasted text #1 +29 lines]'
+    local old = 'a ' .. P .. ' b'
+    -- typed into it: after it
+    t.eq({ 'a ' .. P .. '!e b', 30 }, { input.mend(old, 'a [P!asted tex' .. 'et #1 +29 lines] b', 14) })
+    -- part of it deleted or changed: all of it, keeping what was typed
+    t.eq({ 'a  b', 2 }, { input.mend(old, 'a [asted text #1 +29 lines] b', 3) })
+    t.eq({ 'a foo b', 5 }, { input.mend(old, 'a [foo text #1 +29 lines] b', 6) })
+    -- deleted whole, or edited next to it: as it is
+    t.eq({ 'a  b', 2 }, { input.mend(old, 'a  b', 2) })
+    t.eq({ 'a ' .. P .. 'x b', 29 }, { input.mend(old, 'a ' .. P .. 'x b', 29) })
+    t.eq({ 'ax' .. P .. ' b', 2 }, { input.mend(old, 'ax' .. P .. ' b', 2) })
+    t.eq({ 'plain', 3 }, { input.mend('plan', 'plain', 3) })
   end,
   ['find_region: a box taller than the screen starts on the first row'] = function(t)
     local rule = ('─'):rep(40)
@@ -104,7 +141,7 @@ return {
     t.eq({ '123456789xyz', true }, { input.read_text({ '123456789', 'xyz' }, 10) })
   end,
   ['plan: control characters are not typed as keys'] = function(t)
-    t.eq('a\tb\nc', input.plan('', 0, 'a\27\tb\nc\3', 7):gsub(K.newline, '\n'):gsub('\27%[[CD]', ''))
+    t.eq('a\tb\nc', input.plan('', 0, 'a\27\tb\nc\3', 7):gsub(K.newline, '\n'):gsub('\27%[[CD]', ''):gsub('\27%[20[01]~', ''))
   end,
   ['dialog_id: title under the lowest rule, digits ignored'] = function(t)
     local R = ('─'):rep(20)

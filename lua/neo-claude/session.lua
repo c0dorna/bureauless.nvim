@@ -1057,6 +1057,22 @@ function Session:sync()
   local lines = self:region_lines()
   local new = table.concat(lines, '\n')
   local rel, col = self:cursor_in_region()
+  if not self.guessed then
+    local at = rel and #table.concat(vim.list_slice(lines, 1, rel), '\n') + (rel > 0 and 1 or 0) + col
+    local fixed, at2 = input.mend(self.shadow, new, at)
+    if fixed ~= new then
+      new, lines = fixed, vim.split(fixed, '\n', { plain = true })
+      self.rendering = true
+      api.nvim_buf_set_lines(self.buf, self.region.start, self.region.start + self.region.count, false, lines)
+      self.region.count = #lines
+      self.rendering = false
+      if rel then
+        local before = vim.split(fixed:sub(1, at2), '\n', { plain = true })
+        rel, col = #before - 1, #before[#before]
+        pcall(api.nvim_win_set_cursor, win, { self.region.start + rel + 1, col })
+      end
+    end
+  end
   local cur = rel and input.offset(lines, rel, col) or math.min(self.lkl, input.len(new))
   local k
   if self.guessed then
@@ -1065,6 +1081,8 @@ function Session:sync()
     k = input.plan(self.shadow, self.claude_cur, new, cur)
   end
   self.shadow, self.claude_cur, self.lkl, self.guessed = new, cur, cur, false
+  -- Claude may fold the paste into a placeholder, which the buffer takes over once shown
+  if input.has_paste(k) then self.stale = true end
   self:send(k)
 end
 

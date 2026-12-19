@@ -3,19 +3,60 @@
 local M = {}
 
 M.KEY = { left = '\27[D', right = '\27[C', backspace = '\127', newline = '\n' }
+local PASTE, PASTE_MIN = { '\27[200~', '\27[201~' }, 16
+
+--- Whether keys from `plan` hold a paste.
+function M.has_paste(keys) return keys:find(PASTE[1], 1, true) ~= nil end
 
 local CHAR = '[%z\1-\127\194-\244][\128-\191]*'
 
---- Splits a UTF-8 string into characters.
-function M.chars(s)
+--- Claude folds a large paste into a placeholder, which its cursor keys, Backspace and
+--- Delete treat as one character.
+local FOLDS = { '^%[Pasted text #%d+%]', '^%[Pasted text #%d+ %+%d+ lines%]', '^%[Image #%d+%]' }
+
+local function fold_at(s, i)
+  for _, p in ipairs(FOLDS) do
+    local tok = s:match(p, i)
+    if tok then return tok end
+  end
+end
+
+--- Splits a UTF-8 string into characters, each placeholder being one. A byte that is not
+--- valid UTF-8 is no character; `ends` also gets the byte where each character ends.
+function M.chars(s, ends)
   local t = {}
-  for ch in s:gmatch(CHAR) do t[#t + 1] = ch end
+  if not (ends or s:find('[', 1, true)) then
+    for ch in s:gmatch(CHAR) do t[#t + 1] = ch end
+    return t
+  end
+  local i = 1
+  while i <= #s do
+    local tok = s:byte(i) == 91 and fold_at(s, i) or s:match('^' .. CHAR, i)
+    if tok then
+      t[#t + 1] = tok
+      if ends then ends[#t] = i + #tok - 1 end
+      i = i + #tok
+    else
+      i = i + 1
+    end
+  end
   return t
 end
 
 function M.len(s)
+  if s:find('[', 1, true) then return #M.chars(s) end
   local n = 0
   for _ in s:gmatch(CHAR) do n = n + 1 end
+  return n
+end
+
+--- Characters of `line` that end at or before byte `col`: a cursor inside a placeholder
+--- stands before it.
+local function chars_before(line, col)
+  if not line:find('[', 1, true) then return M.len(line:sub(1, col)) end
+  local ends, n = {}, 0
+  M.chars(line, ends)
+  while ends[n + 1] and ends[n + 1] <= col do n = n + 1 end
   return n
 end
 
@@ -240,9 +281,9 @@ function M.screen_cursor(text, expected, before)
   local lo, hi, seen = 0, nil, 0
   for i, ch in ipairs(M.chars(text)) do
     if not ch:find('^%s$') then
-      if seen == n then hi = i - 1; break end
-      seen = seen + 1
-      if seen == n then lo = i end
+      if seen >= n then hi = i - 1; break end
+      seen = seen + (#ch > 4 and M.len((ch:gsub('%s', ''))) or 1) -- a placeholder counts as drawn
+      if seen >= n then lo = i end
     end
   end
   hi = hi or M.len(text)
@@ -254,7 +295,7 @@ end
 function M.offset(lines, row, col)
   local n = 0
   for i = 1, row do n = n + M.len(lines[i]) + 1 end
-  return n + M.len((lines[row + 1] or ''):sub(1, col))
+  return n + chars_before(lines[row + 1] or '', col)
 end
 
 --- Inverse of `offset`: returns 0-based row and byte col.
@@ -271,6 +312,49 @@ function M.position(lines, off)
   end
   local last = #lines
   return math.max(last - 1, 0), #(lines[last] or '')
+end
+
+--- An edit inside a placeholder cannot be made in Claude, where the placeholder is one
+--- character. Makes it one that can, as Claude would: text typed into it goes after it,
+--- and deleting part of it deletes all of it.
+--- @param old string text before the edit
+--- @param new string text after it
+--- @param at integer? cursor byte offset in `new`
+--- @return string new, integer? at
+function M.mend(old, new, at)
+  if not old:find('[', 1, true) then return new, at end
+  local p, s = 0, 0
+  while p < #old and p < #new and old:byte(p + 1) == new:byte(p + 1) do p = p + 1 end
+  while s < #old - p and s < #new - p and old:byte(#old - s) == new:byte(#new - s) do s = s + 1 end
+  local a, b = p + 1, #old - s -- changed bytes of `old`; none for an insertion before `a`
+  local ends, from, to = {}, nil, nil
+  for i, tok in ipairs(M.chars(old, ends)) do
+    local e = ends[i]
+    local st = e - #tok + 1
+    if #tok > 4 and (b >= a and st <= b and e >= a and not (a <= st and b >= e) or b < a and st < a and a <= e) then
+      from, to = math.min(from or st, st, a), math.max(to or e, e, b)
+    end
+  end
+  if not from then return new, at end
+  local whole, part = old:sub(from, to), new:sub(from, #new - (#old - to))
+  -- Typed into: all of `whole` is still in `part`, in order, with the typed text between.
+  -- Otherwise only what is not left of `whole` was typed.
+  local left, j = {}, 1
+  for ch in part:gmatch(CHAR) do
+    if whole:sub(j, j + #ch - 1) == ch then j = j + #ch else left[#left + 1] = ch end
+  end
+  local kept = j > #whole
+  if not kept then
+    left, j = {}, 1
+    for ch in part:gmatch(CHAR) do
+      local k = whole:find(ch, j, true)
+      if k then j = k + #ch else left[#left + 1] = ch end
+    end
+  end
+  local mid = (kept and whole or '') .. table.concat(left)
+  local out = new:sub(1, from - 1) .. mid .. new:sub(#new - (#old - to) + 1)
+  if at and at >= from then at = at > #new - (#old - to) and at + #out - #new or from - 1 + #mid end
+  return out, at
 end
 
 local function move(from, to)
@@ -303,7 +387,11 @@ function M.plan(old, old_cur, new, new_cur)
   if del_end > p or #b - s > p then
     keys[#keys + 1] = move(old_cur, del_end)
     keys[#keys + 1] = M.KEY.backspace:rep(del_end - p)
-    keys[#keys + 1] = typed(b, p + 1, #b - s)
+    local text = typed(b, p + 1, #b - s)
+    -- Many characters at once were put or pasted: Claude gets them as a paste, which it
+    -- folds into a placeholder when large, as it does in a terminal.
+    if #text > PASTE_MIN or text:find('\n.') then text = PASTE[1] .. text .. PASTE[2] end
+    keys[#keys + 1] = text
     old_cur = #b - s
   end
   keys[#keys + 1] = move(old_cur, new_cur)

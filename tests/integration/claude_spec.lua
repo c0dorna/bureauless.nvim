@@ -343,6 +343,29 @@ return {
     t.ok(vim.wait(3000, function() return session.region ~= nil end, 50), 'still open')
     t.eq('', wait_prompt(''))
   end,
+  ['7o a large paste is folded as in Claude and sent whole'] = function(t)
+    setup(t)
+    local lines = {}
+    for i = 1, 30 do lines[i] = ('pasted line %02d'):format(i) end
+    _G.NEO_CLAUDE_PASTE = table.concat(lines, '\n')
+    fake.on('before \n\n<pasted_content', { { text = 'the paste arrived' } })
+    feed('ibefore <Esc>', 800)
+    feed('A<Cmd>lua vim.api.nvim_paste(_G.NEO_CLAUDE_PASTE, true, -1)<CR><Esc>', 800)
+    feed('A after<Esc>')
+    local folded = 'before [Pasted text #1 +29 lines] after'
+    t.eq(folded, wait_prompt(folded))
+    t.ok(vim.wait(3000, function() return table.concat(session:region_lines(), '\n') == folded end, 50),
+      table.concat(session:region_lines(), '\n'))
+    feed('0f[a<Right>!<Esc>') -- one step crosses the whole placeholder
+    t.eq('before [Pasted text #1 +29 lines]! after', wait_prompt('before [Pasted text #1 +29 lines]! after'))
+    feed('A<CR><Esc>')
+    t.ok(vim.wait(8000, function()
+      for r = 0, session.vt.rows - 1 do
+        if session.vt:row(r).text:find('the paste arrived', 1, true) then return true end
+      end
+    end, 50), 'the paste was not sent')
+    t.eq('', wait_prompt(''))
+  end,
   ['7p a prompt taller than the window stays the prompt'] = function(t)
     setup(t)
     local lines = {}
