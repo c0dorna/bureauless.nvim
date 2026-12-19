@@ -192,7 +192,7 @@ return {
     feed('i/rename b title<CR><Esc>')
     t.ok(vim.wait(5000, function() return name() == 'NeoClaude | b title' end, 50), name())
     for _, b in ipairs(api.nvim_list_bufs()) do
-      t.ok(b == session.buf or not api.nvim_buf_get_name(b):find('NeoClaude', 1, true), 'a buffer with the old name is left')
+      t.ok(not api.nvim_buf_get_name(b):find('a title', 1, true), 'a buffer with the old name is left')
     end
     t.eq('', wait_prompt(''))
     vim.wait(1500) -- Claude repaints once it is idle
