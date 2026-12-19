@@ -27,7 +27,9 @@ typedef struct {
 typedef struct {
   uint32_t schar; char width; VTermScreenCellAttrs attrs; VTermColor fg, bg; int uri;
 } VTermScreenCell;
-typedef union { int boolean; int number; struct { const char *str; uint64_t bits; int t; } string; VTermColor color; } VTermValue;
+typedef union {
+  int boolean; int number; struct { const char *str; uint64_t bits; int t; } string; VTermColor color;
+} VTermValue;
 typedef struct {
   void *damage, *moverect, *movecursor, *settermprop, *bell, *resize, *theme;
   int (*sb_pushline)(int cols, const VTermScreenCell *cells, void *user);
@@ -94,7 +96,14 @@ local function schar_str(sc)
   return ffi.string(schar_buf, C.schar_get(schar_buf, sc))
 end
 
---- @param opts { rows: integer, cols: integer, on_output?: fun(s: string), on_scrollback?: fun(line: table), on_clear?: fun() }
+--- @class neo-claude.VtermOpts
+--- @field rows integer
+--- @field cols integer
+--- @field on_output? fun(s: string)
+--- @field on_scrollback? fun(line: table)
+--- @field on_clear? fun()
+
+--- @param opts neo-claude.VtermOpts
 function M.new(opts)
   local self = setmetatable({ rows = opts.rows, cols = opts.cols, urls = {}, url_ids = {}, lines = {} }, M)
   self.vt = ffi.gc(C.vterm_new(opts.rows, opts.cols), C.vterm_free)

@@ -719,7 +719,9 @@ function Session:flush()
   self.live = live
   self.region = region_start and { start = h + region_start, count = region_count,
     field = reg.field, key = reg.key, id = reg.id } or nil
-  self.selected = not reg and live_row[input.find_selected(texts, vt.cols, not vt.cursor_visible and crow or nil) or -1] or nil -- index in `live`
+  -- index in `live`
+  self.selected = not reg and live_row[input.find_selected(texts, vt.cols, not vt.cursor_visible and crow or nil) or -1]
+    or nil
 
   if self.region then
     self.dialog = self.region.field or false
@@ -992,7 +994,9 @@ function Session:send(bytes, alone, anywhere)
     self.submitted = nil -- if the text just sent shows up again, this key brought it back
     self.queue[#self.queue + 1] = { bytes, 30, true, text, where }
   else
-    for _, c in ipairs(chunks(bytes, self.opts.type_chunk)) do self.queue[#self.queue + 1] = { c, 2, false, nil, where } end
+    for _, c in ipairs(chunks(bytes, self.opts.type_chunk)) do
+      self.queue[#self.queue + 1] = { c, 2, false, nil, where }
+    end
   end
   if self.pumping then return end
   self.pumping = true
@@ -1002,13 +1006,13 @@ function Session:send(bytes, alone, anywhere)
       self.pumping = false
       return
     end
-    local wait, is_alone, where = item[2], item[3], item[5]
-    if where == 'prompt' and not self.dialog and self.no_region_since then
+    local wait, is_alone, meant = item[2], item[3], item[5]
+    if meant == 'prompt' and not self.dialog and self.no_region_since then
       return vim.defer_fn(step, 10) -- the prompt box is gone: wait to see what comes
     end
     -- Text meant for a dialog that closed is fine in the prompt box, but <CR> or an arrow
     -- there would submit it or recall another prompt.
-    if where and where ~= self.where and (is_alone or self.where ~= 'prompt') then
+    if meant and meant ~= self.where and (is_alone or self.where ~= 'prompt') then
       table.remove(self.queue, 1)
       self.stale, self.last_alone = true, true
       self:schedule_flush()
@@ -1302,7 +1306,9 @@ function Session:dialog_keys(on)
     local lhs = '<C-' .. ch .. '>'
     if not ('him'):find(ch, 1, true) and string.char(b) ~= interrupt and not self.imap_keys[lhs] then
       if on then
-        vim.keymap.set('i', lhs, function() if ch ~= 'n' and ch ~= 'p' then self:dialog_send(string.char(b), true) end end,
+        vim.keymap.set('i', lhs, function()
+          if ch ~= 'n' and ch ~= 'p' then self:dialog_send(string.char(b), true) end
+        end,
           { buffer = self.buf, nowait = true, desc = 'neo-claude dialog' })
       else
         pcall(vim.keymap.del, 'i', lhs, { buffer = self.buf })
@@ -1336,7 +1342,8 @@ local EDIT_KEYS = {
     '<Del>', 'gp', 'gP', 'gJ' },
     motion = { 'c', 'd', '>', '<lt>', '=', '!', 'gq', 'gw', 'gu', 'gU', 'g~', 'g?' }, char = { 'r', 'gr' } },
   x = { plain = { 'c', 'd', 'x', 'X', 's', 'S', 'D', 'C', 'R', 'p', 'P', 'J', '~', 'u', 'U', 'I', 'A', '>', '<lt>', '=',
-    '!', '<Del>', '<C-a>', '<C-x>', 'gq', 'gw', 'gu', 'gU', 'g~', 'g?', 'gp', 'gP', 'gJ' }, motion = {}, char = { 'r' } },
+    '!', '<Del>', '<C-a>', '<C-x>', 'gq', 'gw', 'gu', 'gU', 'g~', 'g?', 'gp', 'gP', 'gJ' },
+    motion = {}, char = { 'r' } },
 }
 
 --- While the cursor is outside the prompt box, keys that change text show a hint instead
@@ -1360,7 +1367,8 @@ function Session:block_edits(on)
               return 'g@'
             end
             return ''
-          end, { buffer = self.buf, expr = true, nowait = not lhs:find('^g') and lhs ~= '<lt>', desc = 'neo-claude: read-only' })
+          end, { buffer = self.buf, expr = true, nowait = not lhs:find('^g') and lhs ~= '<lt>',
+            desc = 'neo-claude: read-only' })
         end
       end
     end
