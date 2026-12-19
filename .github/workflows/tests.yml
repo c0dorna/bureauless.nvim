@@ -19,3 +19,18 @@ jobs:
           neovim: true
           version: ${{ matrix.nvim }}
       - run: nvim --headless --clean -l tests/run.lua unit
+
+  # The real Claude Code against the suite's stand-in for the API: no account needed.
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: stable
+      - name: Install Claude Code
+        run: curl -fsSL https://claude.ai/install.sh | bash && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: claude --version
+      - run: nvim --headless --clean -l tests/run.lua integration
