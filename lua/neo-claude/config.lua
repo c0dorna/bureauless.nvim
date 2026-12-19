@@ -18,7 +18,22 @@ M.defaults = {
     --- without `extended-keys`) send a plain <CR> for <S-CR> and <C-CR>.
     newline = { '<C-j>', '<M-CR>', '<S-CR>', '<C-CR>' },
     --- Insert mode: delete from the cursor to the end of the line.
+    --- At the end of a line, join the next one to it.
     delete_to_end = '<M-Del>',
+    --- Insert mode: moving and deleting as in Claude, where a word is letters and digits only
+    --- and moving forward stops after the word. `false` gives a key back to Neovim.
+    motions = {
+      ['<C-a>'] = 'line_start',
+      ['<C-e>'] = 'line_end',
+      ['<C-Right>'] = 'word_end',
+      ['<M-Right>'] = 'word_end',
+      ['<M-f>'] = 'word_end',
+      ['<C-Left>'] = 'word_start',
+      ['<M-Left>'] = 'word_start',
+      ['<M-b>'] = 'word_start',
+      ['<M-BS>'] = 'delete_word_start',
+      ['<M-d>'] = 'delete_word_end',
+    },
     --- Any mode: interrupt Claude (sends Esc to it).
     interrupt = '<C-c>',
     --- Normal mode <Esc> also interrupts Claude when true.

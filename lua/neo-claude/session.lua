@@ -1206,6 +1206,18 @@ function Session:submit()
   self:flush()
 end
 
+--- Moves the cursor in the prompt box as Claude would, or deletes up to there.
+function Session:edit_motion(to)
+  local lines, rel, col = self:region_lines(), self:cursor_in_region()
+  local from = input.offset(lines, rel, col)
+  local kind = to:gsub('^delete_', '')
+  local row2, col2 = input.position(lines, input.motion(table.concat(lines, '\n'), from, kind))
+  local top = self.region.start
+  if kind == to then return api.nvim_win_set_cursor(0, { top + row2 + 1, col2 }) end
+  if row2 < rel or row2 == rel and col2 < col then rel, col, row2, col2 = row2, col2, rel, col end
+  api.nvim_buf_set_text(self.buf, top + rel, col, top + row2, col2, {})
+end
+
 function Session:keymaps()
   local o = self.opts.keys
   local function map(mode, lhs, fn, expr)
@@ -1270,9 +1282,22 @@ function Session:keymaps()
   if o.delete_to_end then
     imaps[o.delete_to_end] = { dialog = '\11', prompt = function()
       local c, line = api.nvim_win_get_cursor(0), api.nvim_get_current_line()
-      api.nvim_buf_set_text(self.buf, c[1] - 1, c[2], c[1] - 1, #line, {})
+      if c[2] < #line then
+        api.nvim_buf_set_text(self.buf, c[1] - 1, c[2], c[1] - 1, #line, {})
+      elseif self:cursor_in_region() < self.region.count - 1 then
+        api.nvim_buf_set_text(self.buf, c[1] - 1, c[2], c[1], 0, {})
+      end
       return true
     end }
+  end
+  for lhs, to in pairs(o.motions or {}) do
+    if to then
+      imaps[lhs] = { prompt = function()
+        if to == 'line_end' and vim.fn.pumvisible() == 1 then return false end -- <C-e> closes the menu
+        self:edit_motion(to)
+        return true
+      end }
+    end
   end
   for _, lhs in ipairs(o.newline or {}) do
     imaps[lhs] = { dialog = '\n', prompt = function() fallback('<CR>'); return true end }

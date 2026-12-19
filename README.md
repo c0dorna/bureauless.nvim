@@ -51,7 +51,10 @@ The plugin never changes the mode: when Claude opens or closes a dialog, you sta
 | insert | `<Up>` `<Down>` | Move in the prompt; on its first or last line, recall Claude's prompt history. In a dialog, pick an option |
 | normal, insert | `<C-c>` | Interrupt Claude, close a dialog |
 | normal, insert | `<S-Tab>` `<M-p>` `<M-t>` | Passed to Claude (mode cycle, model picker, thinking). In a dialog only from insert mode |
-| insert | `<M-Del>` | Delete to the end of the line |
+| insert | `<M-Del>` | Delete to the end of the line; at the end of a line, join the next one to it |
+| insert | `<C-a>` `<C-e>` | Go to the start or end of the line |
+| insert | `<C-Left>` `<C-Right>` | Move by word as Claude does, forward to the end of the word. Also with Alt, and `<M-b>` `<M-f>` |
+| insert | `<M-BS>` `<M-d>` | Delete back to the start of the word, or on to its end |
 | insert | `<Tab>` | Passed to Claude (completion) |
 | insert | `<C-_>` | Undo the last edit of the prompt |
 | insert | `<C-s>` | Put the draft aside; on an empty prompt, bring it back |
@@ -79,6 +82,12 @@ require('neo-claude').setup({
     submit = '<CR>',
     newline = { '<C-j>', '<M-CR>', '<S-CR>', '<C-CR>' },
     delete_to_end = '<M-Del>',
+    motions = {              -- insert mode, `false` gives a key back to Neovim
+      ['<C-a>'] = 'line_start', ['<C-e>'] = 'line_end',
+      ['<C-Right>'] = 'word_end', ['<M-Right>'] = 'word_end', ['<M-f>'] = 'word_end',
+      ['<C-Left>'] = 'word_start', ['<M-Left>'] = 'word_start', ['<M-b>'] = 'word_start',
+      ['<M-BS>'] = 'delete_word_start', ['<M-d>'] = 'delete_word_end',
+    },
     interrupt = '<C-c>',
     esc_interrupts = false, -- also interrupt with <Esc> in normal mode
     passthrough = {

@@ -175,4 +175,20 @@ return {
     e.lua('S.last_send = vim.uv.now() S:send("\27[A", true) S.where = "prompt"')
     t.eq('', e.sent())
   end),
+  ['Claude\'s editing keys in the prompt'] = with(function(t, e)
+    local function line() return e.lua('return table.concat(S:region_lines(), "\\n")') end
+    e.keys('ifirst word then others<C-a><C-Right>1')
+    t.eq('first1 word then others', line())
+    e.keys('<C-e>.<C-Left>2')
+    t.eq('first1 word then 2others.', line())
+    e.keys('<M-BS><C-e><M-b><M-d>')
+    t.eq('first1 word then .', line())
+    e.keys('<C-j>second<C-j>third<Up><Up><C-e><M-Del>')
+    t.eq('first1 word then second\nthird.', line())
+    e.keys('<M-Del>')
+    t.eq('first1 word then \nthird.', line())
+    e.keys('<C-e><Down><C-e><M-Del>')
+    t.eq('first1 word then \nthird.', line())
+    t.eq('i', e.mode())
+  end),
 }

@@ -123,4 +123,24 @@ return {
     t.eq(6, input.screen_cursor('hello world', 11, 'hello '))
     t.eq(0, input.screen_cursor('hello', nil, ''))
   end,
+  ['word motions stop where Claude stops'] = function(t)
+    -- positions read from Claude Code's own cursor
+    for text, want in pairs({
+      ['first word then others'] = { { 5, 10, 15, 22 }, { 16, 11, 6, 0 } },
+      ['a, b.c foo_bar-baz (x)  two'] = { { 1, 4, 6, 10, 14, 18, 21, 27 }, { 24, 20, 15, 11, 7, 5, 3, 0 } },
+      ["don't ção/été 12.5 -> x"] = { { 3, 5, 9, 13, 16, 18, 23 }, { 22, 17, 14, 10, 6, 4, 0 } },
+    }) do
+      for i, to in ipairs({ 'word_end', 'word_start' }) do
+        local at, got = i == 1 and 0 or input.len(text), {}
+        for _ = 1, #want[i] do at = input.motion(text, at, to); got[#got + 1] = at end
+        t.eq(want[i], got, text .. ' ' .. to)
+        t.eq(at, input.motion(text, at, to), 'stays at the edge')
+      end
+    end
+  end,
+  ['line motions stay on their line'] = function(t)
+    t.eq(4, input.motion('one\ntwo\nsix', 6, 'line_start'))
+    t.eq(7, input.motion('one\ntwo\nsix', 5, 'line_end'))
+    t.eq(7, input.motion('one\ntwo\nsix', 7, 'line_end'))
+  end,
 }

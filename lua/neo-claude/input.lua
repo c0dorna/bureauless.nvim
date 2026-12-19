@@ -63,6 +63,27 @@ local function dialog_top(rows, cols)
   end
 end
 
+local function is_word(ch) return ch ~= nil and ch ~= '_' and vim.fn.charclass(ch) >= 2 end
+
+--- Where Claude's word motions and line keys go from character offset `off` in `text`.
+--- @param to 'line_start'|'line_end'|'word_start'|'word_end'
+--- @return integer offset in characters
+function M.motion(text, off, to)
+  local ch = M.chars(text)
+  if to == 'line_start' then
+    while off > 0 and ch[off] ~= '\n' do off = off - 1 end
+  elseif to == 'line_end' then
+    while off < #ch and ch[off + 1] ~= '\n' do off = off + 1 end
+  elseif to == 'word_end' then
+    while off < #ch and not is_word(ch[off + 1]) do off = off + 1 end
+    while is_word(ch[off + 1]) do off = off + 1 end
+  else
+    while off > 0 and not is_word(ch[off]) do off = off - 1 end
+    while is_word(ch[off]) do off = off - 1 end
+  end
+  return off
+end
+
 --- Identity of the dialog on screen: its first non-blank row (its title, e.g. "Resume
 --- session", "Bash command"), digits removed so counters like "(3 of 48)" do not change it.
 --- @param rows string[] screen row texts
