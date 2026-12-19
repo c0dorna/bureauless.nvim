@@ -53,6 +53,13 @@ The plugin never changes the mode: when Claude opens or closes a dialog, you sta
 | normal, insert | `<S-Tab>` `<M-p>` `<M-t>` | Passed to Claude (mode cycle, model picker, thinking). In a dialog only from insert mode |
 | insert | `<M-Del>` | Delete to the end of the line |
 | insert | `<Tab>` | Passed to Claude (completion) |
+| insert | `<C-_>` | Undo the last edit of the prompt |
+| insert | `<C-s>` | Put the draft aside; on an empty prompt, bring it back |
+| insert | `<C-b>` | Move the running command or agent to the background |
+| insert | `<C-t>` | Show or hide Claude's task list |
+| insert | `<M-v>` | Paste an image from the clipboard |
+| insert | `<M-s>` | Send queued messages and the draft now |
+| insert | `<M-r>` | Search earlier prompts |
 
 In a dialog, other keys typed in insert mode go to Claude too: option numbers, `<Space>` to toggle, ctrl chords, the text of a search field such as the one in `/resume`. Without a text field the cursor is hidden (needs `termguicolors`), and `j`, `k`, `<C-n>` and `<C-p>` do nothing, since Claude would take them for arrow keys.
 
@@ -77,6 +84,10 @@ require('neo-claude').setup({
     passthrough = {
       n = { '<S-Tab>', '<M-p>', '<M-t>' },
       i = { '<S-Tab>', '<M-p>', '<M-t>', '<Tab>' },
+    },
+    shortcuts = {            -- insert mode: key = what Claude gets
+      ['<C-_>'] = '<C-_>', ['<C-s>'] = '<C-s>', ['<C-b>'] = '<C-b>', ['<C-t>'] = '<C-t>',
+      ['<M-v>'] = '<C-v>', ['<M-s>'] = '<C-x><C-s>', ['<M-r>'] = '<C-r>',
     },
   },
   redraw_interval = 16,
@@ -103,7 +114,7 @@ The prompt box rows are replaced by the prompt text, one buffer line per prompt 
 ## Limitations
 
 - Relies on Neovim internals (libvterm symbols and struct layouts) and on an undocumented Claude Code environment variable. Both are covered by the test suite, which also runs on a schedule against the latest Claude Code.
-- Undo is disabled in the buffer.
+- Neovim's undo is disabled in the buffer. `<C-_>` in insert mode undoes edits of the prompt through Claude.
 - Claude is started with an empty `TMUX` variable, because it stops marking its redraws inside tmux. Set `env = { TMUX = vim.env.TMUX }` to pass it on.
 - Claude wraps long prompt lines itself. When it fills the prompt on its own (history recall, for example), a wrapped line cannot always be told apart from a real line break; the next edit then rewrites the whole prompt instead of just the difference.
 - Large pastes become Claude's `[Pasted text #N]` placeholder, as they do in Claude itself.

@@ -32,6 +32,19 @@ local function wait_prompt(expected)
   return got
 end
 
+--- The same while the cursor is in a search line below the box.
+local function wait_prompt_text(expected)
+  local got
+  vim.wait(5000, function()
+    for r = 0, session.vt.rows - 1 do -- the box is the lowest row with the marker
+      local text = session.vt:row(r).text
+      if text:find('^❯') then got = vim.trim(vim.fn.strcharpart(text, 2)) end
+    end
+    return got == expected
+  end, 50)
+  return got
+end
+
 local function setup(t)
   if session then return end
   if vim.fn.executable('claude') == 0 then t.skip('claude not installed') end
@@ -272,6 +285,46 @@ return {
     vim.wait(500)
     t.eq('', wait_prompt(''))
   end,
+  ['7l undo and stash go through Claude and come back to the buffer'] = function(t)
+    setup(t)
+    local function both(text)
+      t.eq(text, wait_prompt(text))
+      t.ok(vim.wait(3000, function() return table.concat(session:region_lines(), '\n') == text end, 50),
+        table.concat(session:region_lines(), '\n'))
+    end
+    feed('ione two<Esc>', 1200) -- Claude undoes what was typed without a pause at once
+    feed('A three<Esc>', 1200)
+    feed('A<C-_><Esc>')
+    both('one two')
+    feed('A<C-s><Esc>')
+    both('')
+    feed('i<C-s><Esc>')
+    both('one two')
+    feed('cc<Esc>')
+    both('')
+  end,
+  ['7m searching earlier prompts'] = function(t)
+    setup(t)
+    feed('ifind me later<CR><Esc>', 2500)
+    feed('i<Up><Esc>', 900)
+    t.eq('find me later', table.concat(session:region_lines(), '\n')) -- recalled without a long wait
+    feed('a!<Esc>')
+    t.eq('find me later!', wait_prompt('find me later!')) -- with the cursor at its end
+    feed('cc<Esc>')
+    t.eq('', wait_prompt(''))
+    feed('i<M-r><Esc>')
+    t.ok(vim.wait(3000, function() return session.dialog end, 50), 'no search')
+    feed('ime late<Esc>')
+    t.eq('find me later', wait_prompt_text('find me later'))
+    feed('i<Tab><Esc>')
+    t.ok(vim.wait(3000, function() return session.region ~= nil end, 50), 'the prompt box did not come back')
+    t.eq('find me later', wait_prompt('find me later'))
+    vim.wait(1000)
+    t.eq('find me later', table.concat(session:region_lines(), '\n'))
+    session:goto_lkl(0) -- `feed` left insert mode before the box was back
+    feed('cc<Esc>')
+    t.eq('', wait_prompt(''))
+  end,
   ['8 links open with <CR>, and history is kept'] = function(t)
     setup(t)
     local url = 'https://example.com/neo-claude-test'
@@ -412,5 +465,29 @@ return {
     feed('i1<Esc>')
     t.ok(vim.wait(5000, function() return vim.fn.filereadable(file) == 1 end, 50), '1 did not allow it')
     t.ok(vim.wait(5000, function() return session.region ~= nil end, 50), 'the prompt box did not come back')
+  end,
+  ['9b queued messages go out early, commands go to the background'] = function(t)
+    setup(t)
+    local function shows(text, ms)
+      return vim.wait(ms or 10000, function()
+        for r = 0, session.vt.rows - 1 do if session.vt:row(r).text:find(text, 1, true) then return true end end
+      end, 50)
+    end
+    fake.on('run slowly', { { tool = 'Bash', input = { command = 'sleep 20', description = 'Wait' } } })
+    fake.on('in between', { { text = 'answered early' } })
+    for i, key in ipairs({ '<M-s>', '<C-b>' }) do
+      feed('irun slowly ' .. i .. '<CR><Esc>')
+      t.ok(shows('Running…'), 'the command does not run')
+      if i == 1 then
+        feed('iin between<CR><Esc>')
+        t.ok(shows('Queued'), 'not queued')
+      else
+        vim.wait(2500) -- Claude offers this after a moment
+      end
+      feed('i' .. key .. '<Esc>')
+      t.ok(shows(i == 1 and 'answered early' or 'background', 8000), key .. ' did nothing')
+      t.ok(vim.wait(8000, function() return not session.vt.title:find('◐', 1, true) end, 50), 'still busy')
+      t.eq('', wait_prompt(''))
+    end
   end,
 }

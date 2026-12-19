@@ -122,6 +122,18 @@ return {
     e.keys('q')
     t.eq('jkq', e.sent())
   end),
+  ['a search line under the prompt box stays one dialog while its text changes'] = with(function(t, e)
+    e.keys('i')
+    e.lua([[
+      S.dialog, S.region, S.vt.cursor_visible = true, nil, true
+      S.vt.cursor = function() return 1 end
+      for _, text in ipairs({ '', 'f', 'fi' }) do
+        S:arrive({ ('─'):rep(S.vt.cols), '  search prompts: ' .. text .. '  status' }, true)
+        NAMES = (NAMES or '') .. S.where .. '|'
+      end
+    ]])
+    t.eq(('dialog  search prompts|'):rep(3), e.lua('return NAMES'))
+  end),
   ['typing does not answer a dialog that opens meanwhile'] = with(function(t, e)
     e.keys('i')
     e.keys('a')

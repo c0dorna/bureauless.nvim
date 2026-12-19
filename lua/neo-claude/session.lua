@@ -660,7 +660,10 @@ function Session:arrive(texts, inserting)
   local where, name = self.region and not self.region.field and 'prompt', nil
   local searches = false
   if not where and self.dialog then
-    name = dialog_name(input.dialog_id(texts, self.vt.cols) or '')
+    local id, row = input.dialog_id(texts, self.vt.cols)
+    name = dialog_name(id or '')
+    -- a text field on the first line ("search prompts: ..."): what is typed is not its name
+    if self.vt.cursor_visible and row == self.vt:cursor() then name, searches = name:match('^[^:]*'), true end
     for _, text in ipairs(texts) do searches = searches or text:find('⌕', 1, true) ~= nil end
     where = 'dialog ' .. (not searches and input.dialog_head(texts, self.vt.cols) or name)
   end
@@ -845,10 +848,10 @@ function Session:send(bytes, alone, anywhere)
   if alone then
     local text = self.region and (self.submitted or not self.stale) and self.shadow:gsub('%s', '') or nil
     self.stale = true
+    self.submitted = nil -- if the text just sent shows up again, this key brought it back
     self.queue[#self.queue + 1] = { bytes, 30, true, text, where }
   else
     for _, c in ipairs(chunks(bytes, self.opts.type_chunk)) do self.queue[#self.queue + 1] = { c, 2, false, nil, where } end
-    self.submitted = nil -- if the text just sent shows up again, this key brought it back
   end
   if self.pumping then return end
   self.pumping = true
@@ -1256,12 +1259,14 @@ function Session:keymaps()
   if o.submit then
     imaps[o.submit] = { dialog = '\r', prompt = function() self:submit(); return true end }
   end
-  for _, lhs in ipairs(o.passthrough.i or {}) do
-    local bytes = keys.encode(config.insert_remap[lhs] or lhs)
+  local function pass(lhs, to)
+    local bytes = to and keys.encode(to)
     if bytes then
       imaps[lhs] = { dialog = bytes, prompt = function() self:sync(); self:send(bytes, true); return true end }
     end
   end
+  for lhs, to in pairs(o.shortcuts or {}) do pass(lhs, to) end
+  for _, lhs in ipairs(o.passthrough.i or {}) do pass(lhs, config.insert_remap[lhs] or lhs) end
   if o.delete_to_end then
     imaps[o.delete_to_end] = { dialog = '\11', prompt = function()
       local c, line = api.nvim_win_get_cursor(0), api.nvim_get_current_line()

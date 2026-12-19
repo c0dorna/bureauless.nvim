@@ -66,10 +66,10 @@ end
 --- Identity of the dialog on screen: its first non-blank row (its title, e.g. "Resume
 --- session", "Bash command"), digits removed so counters like "(3 of 48)" do not change it.
 --- @param rows string[] screen row texts
---- @return string?
+--- @return string? id, integer? row 0-based
 function M.dialog_id(rows, cols)
   local _, first = dialog_top(rows, cols)
-  return first and (rows[first]:gsub('%d', '')) or nil
+  if first then return (rows[first]:gsub('%d', '')), first - 1 end
 end
 
 function M.without_checks(text) return (text:gsub('✔', ''):gsub('☐', ''):gsub('☒', ''):gsub('[ \t]+', ' ')) end

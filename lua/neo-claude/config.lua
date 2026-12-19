@@ -29,6 +29,16 @@ M.defaults = {
       n = { '<S-Tab>', '<M-p>', '<M-t>' },
       i = { '<S-Tab>', '<M-p>', '<M-t>', '<Tab>' },
     },
+    --- Insert mode: more of Claude's shortcuts, as key = what Claude gets. `false` disables one.
+    shortcuts = {
+      ['<C-_>'] = '<C-_>', -- undo the last edit of the prompt
+      ['<C-s>'] = '<C-s>', -- put the draft aside; on an empty prompt, bring it back
+      ['<C-b>'] = '<C-b>', -- move the running command or agent to the background
+      ['<C-t>'] = '<C-t>', -- show or hide the task list
+      ['<M-v>'] = '<C-v>', -- paste an image from the clipboard
+      ['<M-s>'] = '<C-x><C-s>', -- send queued messages and the draft now
+      ['<M-r>'] = '<C-r>', -- search earlier prompts
+    },
   },
   --- Milliseconds between screen refreshes while Claude is drawing.
   redraw_interval = 16,
