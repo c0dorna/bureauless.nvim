@@ -38,8 +38,9 @@ local ECHO_MS = 2000 -- longest wait for typed text to show up before a key like
 -- frame caught mid-redraw.
 local DIALOG_MS = 150
 -- A dialog that opens while the user is typing ignores keys until a pause this long, unless
--- it came within OWN_MS of a /command.
-local GUARD_MS, OWN_MS = 400, 1000
+-- it came within OWN_MS of a /command. One without numbered options cannot be a permission
+-- prompt, and some take a while to open, so those get longer.
+local GUARD_MS, OWN_MS, OWN_PANEL_MS = 400, 1000, 5000
 local KEY_UP, KEY_DOWN = '\27[A', '\27[B'
 -- Flags that already pick which conversation Claude opens.
 local SESSION_FLAGS = { ['--resume'] = true, ['-r'] = true, ['--continue'] = true, ['-c'] = true,
@@ -73,7 +74,7 @@ function M.open(args, prev)
   args = vim.deepcopy(args or {})
   local self = setmetatable({
     opts = opts, hist_n = 0, hist = {}, live = {}, name = '', pending_sb = {}, queue = {}, last_send = 0,
-    fields = {}, saved = {}, region_key = 'prompt',
+    fields = {}, saved = {}, typed = {}, region_key = 'prompt',
     shadow = '', claude_cur = 0, lkl = 0, guessed = false, dirty_edit = false, args = args,
   }, Session)
   -- A known session id lets :NeoClaudeReload reopen the same conversation.
@@ -632,7 +633,7 @@ function Session:flush()
   self.live = live
   self.region = region_start and { start = h + region_start, count = region_count,
     field = reg.field, key = reg.key, id = reg.id } or nil
-  self.selected = not reg and live_row[input.find_selected(texts, vt.cols) or -1] or nil -- index in `live`
+  self.selected = not reg and live_row[input.find_selected(texts, vt.cols, not vt.cursor_visible and crow or nil) or -1] or nil -- index in `live`
 
   if self.region then
     self.dialog = self.region.field or false
@@ -692,16 +693,28 @@ function Session:arrive(texts, inserting)
     name = dialog_name(id or '')
     -- a text field on the first line ("search prompts: ..."): what is typed is not its name
     if self.vt.cursor_visible and row == self.vt:cursor() then name, searches = name:match('^[^:]*'), true end
-    for _, text in ipairs(texts) do searches = searches or text:find('⌕', 1, true) ~= nil end
-    where = 'dialog ' .. (not searches and input.dialog_head(texts, self.vt.cols) or name)
+    local all = table.concat(texts, '\n')
+    -- where "/" starts the search, letters are not text until then
+    if all:find('⌕', 1, true) and not all:find('/ to search', 1, true) then searches = true end
+    local head = input.dialog_head(texts, self.vt.cols)
+    if not head and (self.own or uv.now() - (self.command_at or -OWN_PANEL_MS) < OWN_PANEL_MS) then
+      -- A panel the user opened stays one place, whatever page of it is shown.
+      self.own, self.guard, self.command_at = true, nil, nil
+      self.where, self.dialog_title, self.searches = 'dialog', name, searches
+      return
+    end
+    where = 'dialog ' .. (not searches and head or name)
+  elseif where then
+    self.own = false
   end
+  self.searches = searches
   if not where or where == self.where then return end
   -- No pause is needed after a command that opens a dialog, nor between the questions of
   -- one set. Anything else may be a permission prompt that nobody has read yet.
   local expected = uv.now() - (self.command_at or -OWN_MS) < OWN_MS
     or name ~= nil and name == self.dialog_title and name:find('^ ?Ask ') ~= nil
   self.guard = name and inserting and not expected and uv.now() + GUARD_MS or nil
-  self.where, self.dialog_title, self.searches, self.command_at = where, name, searches, nil
+  self.where, self.dialog_title, self.command_at = where, name, nil
 end
 
 --- Whether a key typed into a dialog must be ignored, because the dialog came up in the
@@ -717,8 +730,22 @@ function Session:guarded()
   return true
 end
 
+--- Characters and cursor steps in a dialog are noticed where nothing may be sent yet
+--- (InsertCharPre), so they wait, in order.
+function Session:type_later(fn)
+  self.typed[#self.typed + 1] = fn
+  vim.schedule(function() self:send_typed() end)
+end
+
+function Session:send_typed()
+  local typed = self.typed
+  self.typed = {} -- first: what is called here comes back to this function
+  for _, fn in ipairs(typed) do fn() end
+end
+
 --- Types into a dialog (outside of a text field that is edited in the buffer).
 function Session:dialog_send(bytes, alone)
+  self:send_typed() -- a key with a mapping must not overtake them
   if self:guarded() then return end
   if not self.vt.cursor_visible and not self.searches then
     -- No text field: Claude would take these two for arrow keys.
@@ -964,7 +991,7 @@ function Session:follow_cursor()
   local line = api.nvim_get_current_line()
   local n = input.len(line:sub(1, c[2])) - input.len(line:sub(1, e[2]))
   self.expect_cursor = c
-  vim.schedule(function() self:send((n < 0 and input.KEY.left or input.KEY.right):rep(math.abs(n))) end)
+  self:type_later(function() self:send((n < 0 and input.KEY.left or input.KEY.right):rep(math.abs(n))) end)
 end
 
 function Session:on_cursor()
@@ -1026,7 +1053,7 @@ function Session:attach()
       self:follow_cursor() -- a step made since the last character comes first
       local c = vim.v.char
       vim.v.char = ''
-      vim.schedule(function() self:dialog_send(c) end)
+      self:type_later(function() self:dialog_send(c) end)
     end,
   })
   api.nvim_create_autocmd('InsertEnter', {
@@ -1129,13 +1156,35 @@ function Session:enter_insert(key)
   api.nvim_feedkeys(key, 'ni', false)
 end
 
---- Ctrl chords while typing into a dialog (ctrl+a "all projects" in /resume, ...).
+-- Keys with no character that a dialog may use. Without a mapping they would move the cursor
+-- in the buffer, and an Alt key would end insert mode.
+local DIALOG_KEYS = { '<PageUp>', '<PageDown>', '<Insert>' }
+for _, mod in ipairs({ 'S', 'C', 'M' }) do
+  for _, key in ipairs({ 'Up', 'Down', 'Left', 'Right', 'Home', 'End' }) do
+    DIALOG_KEYS[#DIALOG_KEYS + 1] = ('<%s-%s>'):format(mod, key)
+  end
+end
+for b = 97, 122 do DIALOG_KEYS[#DIALOG_KEYS + 1] = ('<M-%s>'):format(string.char(b)) end
+
+--- Other keys while typing into a dialog: those above, and Ctrl chords (ctrl+a "all
+--- projects" in /resume, ...).
 --- Mapped only for that time, so insert mode in the prompt box keeps the user's own
---- ctrl mappings. <C-h>, <C-i> and <C-m> are left alone: they are <BS>, <Tab> and
+--- mappings. <C-h>, <C-i> and <C-m> are left alone: they are <BS>, <Tab> and
 --- <CR>, which have mappings of their own. <C-n> and <C-p> do nothing: Claude would
 --- move the selection, which is what the arrow keys are for.
 function Session:dialog_keys(on)
   local interrupt = self.opts.keys.interrupt and keys.encode(self.opts.keys.interrupt)
+  for _, lhs in ipairs(DIALOG_KEYS) do
+    local bytes = keys.encode(lhs)
+    if bytes ~= interrupt and not self.imap_keys[lhs] then
+      if on then
+        vim.keymap.set('i', lhs, function() self:dialog_send(bytes, true) end,
+          { buffer = self.buf, nowait = true, desc = 'neo-claude dialog' })
+      else
+        pcall(vim.keymap.del, 'i', lhs, { buffer = self.buf })
+      end
+    end
+  end
   for b = 1, 26 do
     local ch = string.char(96 + b)
     local lhs = '<C-' .. ch .. '>'
@@ -1299,10 +1348,16 @@ function Session:keymaps()
   if o.submit then
     imaps[o.submit] = { dialog = '\r', prompt = function() self:submit(); return true end }
   end
+  local opens = { ['\27p'] = true, ['\27t'] = true, ['\18'] = true } -- keys that open a dialog, like a /command
   local function pass(lhs, to)
     local bytes = to and keys.encode(to)
     if bytes then
-      imaps[lhs] = { dialog = bytes, prompt = function() self:sync(); self:send(bytes, true); return true end }
+      imaps[lhs] = { dialog = bytes, prompt = function()
+        self:sync()
+        if opens[bytes] then self.command_at = uv.now() end
+        self:send(bytes, true)
+        return true
+      end }
     end
   end
   for lhs, to in pairs(o.shortcuts or {}) do pass(lhs, to) end

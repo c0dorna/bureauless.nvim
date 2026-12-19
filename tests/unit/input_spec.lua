@@ -143,4 +143,10 @@ return {
     t.eq(7, input.motion('one\ntwo\nsix', 5, 'line_end'))
     t.eq(7, input.motion('one\ntwo\nsix', 7, 'line_end'))
   end,
+  ['a dialog taller than the screen keeps its identity while the selection moves'] = function(t)
+    local function head(a, b) return input.dialog_head({ 'rm x', '', 'Proceed?', a .. ' 1. Yes', '     always', b .. ' 2. No' }, 40) end
+    t.ok(head('❯', ' '))
+    t.eq(head('❯', ' '), head(' ', '❯'))
+    t.ok(head('❯', ' ') ~= input.dialog_head({ 'ls', '', 'Proceed?', '❯ 1. Yes', '  2. No' }, 40))
+  end,
 }

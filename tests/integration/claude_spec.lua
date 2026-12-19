@@ -490,6 +490,42 @@ return {
       t.eq('', wait_prompt(''))
     end
   end,
+  ['9c panels opened by a command take keys at once'] = function(t)
+    setup(t)
+    -- keys typed in one stay in insert mode, as they come from a user
+    local function open(cmd, title)
+      feed('i/' .. cmd .. ' <Esc>')
+      feed('i<CR><Esc>', 0)
+      t.ok(vim.wait(8000, function() return session.dialog and session.where == 'dialog' end, 20), cmd .. ': ' .. vim.inspect(session.where))
+      t.ok((session.dialog_title or ''):find(title, 1, true), session.dialog_title)
+    end
+    local function close()
+      for _ = 1, 4 do
+        if session.region then return end
+        feed('<C-c>', 600)
+      end
+      t.ok(session.region, 'did not close')
+    end
+    local function shows(text)
+      return vim.wait(4000, function()
+        for r = 0, session.vt.rows - 1 do if session.vt:row(r).text:find(text, 1, true) then return true end end
+      end, 20)
+    end
+    open('usage', 'Settings')
+    feed('i<Right><Esc>')
+    t.ok(shows('Sessions:'), 'no Stats tab')
+    feed('i<Left><Esc>')
+    t.ok(shows('Estimated cost:'), 'not back on Usage')
+    close()
+    open('config', 'Settings')
+    feed('ijk<Esc>')
+    t.ok(shows('⌕ jk'), 'the search did not get its letters')
+    close()
+    open('permissions', 'Permissions')
+    feed('i<Right><Esc>')
+    t.ok(shows('always ask for confirmation'), 'no Ask tab')
+    close()
+  end,
   ['9d files for $EDITOR open in a split'] = function(t)
     setup(t)
     local win = api.nvim_get_current_win()

@@ -3,7 +3,7 @@
 -- only a Neovim with a user interface stays in insert mode between keys.
 local root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h')
 
--- Keys P, X, Y, S, Q, R, V and W come from the test and change the screen; they are not recorded.
+-- Keys P, X, Y, S, Q, R, V, W, T and U come from the test and change the screen; they are not recorded.
 local SCRIPT = [[
 stty raw -echo
 rule=$(printf '─%.0s' $(seq 80))
@@ -11,12 +11,14 @@ draw() { printf '\033[?2026h\033[H\033[2J%b\033[?2026l' "$1"; }
 prompt() { draw "chat\r\n$rule\r\n❯ \r\n$rule\r\n  footer\033[3;3H\033[?25h"; }
 options() { draw "chat\r\n$rule\r\n $1\r\n\r\n❯ 1. Yes\r\n  2. No\r\n\r\nEsc to cancel\033[5;3H\033[?25l"; }
 search() { draw "chat\r\n$rule\r\n Search\r\n\r\n ⌕ \r\n\r\nEsc to cancel\033[5;4H\033[?25h"; }
+panel() { draw "$1\r\n\r\nfooter esc to close\033[1;3H\033[?25l"; }
 prompt
 while IFS= read -rsn1 k; do
   case $k in
     P) prompt ;; X) options 'First?' ;; Y) options 'Second?' ;; S) search ;;
     Q) options 'Ask  Color   Pets\r\n Color?' ;; R) options 'Ask  Color ✔  Pets\r\n Pets?' ;;
     V) options 'Bash command\r\n ls' ;; W) options 'Bash command\r\n rm (all) 2' ;;
+    T) panel "chat\r\n$rule\r\n  Settings  Usage  Stats" ;; U) panel 'tall page' ;;
     *) printf '%q\n' "$k" >> "$LOG" ;;
   esac
 done
@@ -173,6 +175,24 @@ return {
     e.screen('X')
     e.keys('i')
     e.lua('S.last_send = vim.uv.now() S:send("\27[A", true) S.where = "prompt"')
+    t.eq('', e.sent())
+  end),
+  ['a panel opened by a command takes every key, on every page'] = with(function(t, e)
+    e.keys('i/usage<CR>')
+    e.sent()
+    vim.wait(1200) -- some take longer to open than the pause for other dialogs allows
+    e.screen('T')
+    e.keys('<Right>', 0) e.keys('d', 0) e.keys('<PageDown>')
+    t.eq('<C>d<Esc>\\[6\\~', e.sent())
+    e.screen('U') -- its top is off the screen
+    e.keys('<Left>')
+    t.eq('<D>', e.sent())
+    e.keys('<M-x><C-Right>')
+    t.eq('i', e.mode())
+    t.ok(e.sent():find('<Esc>x', 1, true))
+    e.lua([[vim.fn.chansend(S.chan, 'V') -- a permission prompt right behind it still waits for a pause
+      vim.wait(2000, function() return S.guard ~= nil end, 5)]])
+    e.keys('1')
     t.eq('', e.sent())
   end),
   ['Claude\'s editing keys in the prompt'] = with(function(t, e)

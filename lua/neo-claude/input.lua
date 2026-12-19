@@ -95,13 +95,22 @@ end
 
 function M.without_checks(text) return (text:gsub('✔', ''):gsub('☐', ''):gsub('☒', ''):gsub('[ \t]+', ' ')) end
 
---- What a dialog with numbered options is about: all of its text above them, without check
---- marks. Nil for other dialogs.
+-- Rows that identify a dialog whose top is off the screen. Not all of them: the rows still
+-- visible change when an option below gets taller.
+local TALL_HEAD = 10
+
+--- What a dialog with numbered options is about: its text above them, without check marks.
+--- Nil for other dialogs.
 function M.dialog_head(rows, cols)
   local top = dialog_top(rows, cols)
-  for r = (top or #rows) + 1, #rows do
-    if rows[r]:find('^%s*%d+%.%s') or rows[r]:find('^%s*❯%s*%d+%.%s') then
-      return M.without_checks(table.concat(rows, '\n', top + 1, r - 1))
+  local first = (top or 0) + 1
+  for r = first, #rows do
+    -- the selected option; without the title, a numbered list in the text looks like the options
+    if rows[r]:find('^%s*❯%s*%d+%.%s') or top and rows[r]:find('^%s*%d+%.%s') then
+      if not top and not rows[r]:find('❯%s*1%.') then
+        for q = r - 1, 1, -1 do if rows[q]:find('^%s*1%.%s') then r = q; break end end
+      end
+      return M.without_checks(table.concat(rows, '\n', top and first or math.max(first, r - TALL_HEAD), r - 1))
     end
   end
 end
@@ -143,8 +152,11 @@ function M.find_field(rows, crow, ccol, known)
   return { first = first, last = last, prefix = prefix, num = num }
 end
 
---- 0-based row of the "❯" marker in the dialog on screen, if it has one.
-function M.find_selected(rows, cols)
+--- 0-based row of what is selected in the dialog on screen: where Claude leaves its hidden
+--- cursor, or else the "❯" marker.
+--- @param crow integer? 0-based row of that cursor
+function M.find_selected(rows, cols, crow)
+  if crow and crow >= (dialog_top(rows, cols) or 0) and (rows[crow + 1] or ''):find('%S') then return crow end
   for r = dialog_top(rows, cols) or #rows, #rows - 1 do
     if rows[r + 1]:find('^%s*❯') then return r end
   end
