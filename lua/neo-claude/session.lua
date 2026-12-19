@@ -82,6 +82,7 @@ function M.open(args)
   -- Completion plugins would mix their suggestions into the prompt, and Copilot would
   -- receive the conversation.
   vim.b[self.buf].copilot_enabled = false
+  vim.b[self.buf].airline_whitespace_checks = {} -- this is not a file to keep tidy
   local n = 1
   while not pcall(api.nvim_buf_set_name, self.buf, n == 1 and 'NeoClaude' or 'NeoClaude ' .. n) and n < 100 do
     n = n + 1
@@ -96,18 +97,20 @@ function M.open(args)
     rows = rows, cols = cols,
     on_output = function(s) if self.chan then vim.fn.chansend(self.chan, s) end end,
     on_scrollback = function(line) self.pending_sb[#self.pending_sb + 1] = line end,
-    on_clear = function() self.clear_hist = true end,
+    on_clear = function() self.clear_hist, self.pending_sb = true, {} end,
   })
 
   local env = vim.tbl_extend('force', { TERM = 'xterm-256color', COLORTERM = 'truecolor' }, opts.env)
+  -- Claude marks where each redraw starts and ends, but not inside tmux. It is not: its
+  -- terminal is this plugin.
+  if not opts.env.TMUX then env.TMUX = '' end
   if opts.full_history then env.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = '1' end
   local cmd = vim.list_extend(vim.deepcopy(opts.cmd), args)
   local ok, chan = pcall(vim.fn.jobstart, cmd, {
     pty = true, width = cols, height = rows, env = env,
     on_stdout = function(_, data)
       if self.destroyed then return end
-      self.vt:write(table.concat(data, '\n'))
-      self:schedule_flush()
+      self:feed(table.concat(data, '\n'))
     end,
     on_exit = function(_, code) vim.schedule(function() self:on_exit(code) end) end,
   })
@@ -131,6 +134,7 @@ function Session:setup_window(win)
   local wo = vim.wo[win][0]
   wo.number, wo.relativenumber, wo.signcolumn, wo.foldcolumn = false, false, 'no', '0'
   wo.list, wo.spell, wo.wrap, wo.statuscolumn = false, false, true, ''
+  wo.scrolloff = 0 -- would pull the view away from the bottom when the cursor is high up
 end
 
 --- Top line that puts the end of the buffer on the last row of the window.
@@ -203,6 +207,49 @@ function Session:destroy()
 end
 
 -- Rendering ------------------------------------------------------------------------
+
+-- Claude wraps each redraw in these, so a terminal never shows half of one.
+local FRAME_START, FRAME_END = '\27[?2026h', '\27[?2026l'
+local FRAME_MAX_MS = 200 -- a frame open for longer is shown as it is
+
+--- Passes output to the emulator, stopping after each finished frame to show it.
+function Session:feed(data)
+  data = (self.partial or '') .. data
+  -- a marker cut in two by the read waits for its other half
+  local cut = data:match('\27%[?%??2?0?2?6?$') or ''
+  self.partial = cut
+  data = data:sub(1, #data - #cut)
+  if cut ~= '' then
+    vim.defer_fn(function()
+      if self.partial == cut and not self.destroyed then
+        self.partial = ''
+        self.vt:write(cut)
+        self:schedule_flush()
+      end
+    end, 50)
+  end
+  local from = 1
+  while true do
+    local _, stop = data:find(FRAME_END, from, true)
+    local part = data:sub(from, stop or #data)
+    if part:find(FRAME_START, 1, true) then self.frame_since = self.frame_since or uv.now() end
+    self.vt:write(part)
+    if not stop then break end
+    self.frame_since = nil
+    from = stop + 1
+    if uv.now() - (self.flushed_at or 0) >= self.opts.redraw_interval then
+      if api.nvim_buf_is_valid(self.buf) then self:flush() end
+    else
+      self:schedule_flush()
+    end
+  end
+  if not self.frame_since then self:schedule_flush() end
+end
+
+--- Whether the emulator holds a redraw that is not finished yet.
+function Session:mid_frame()
+  return self.frame_since ~= nil and uv.now() - self.frame_since < FRAME_MAX_MS
+end
 
 function Session:schedule_flush()
   if self.flush_pending then return end
@@ -362,6 +409,18 @@ function Session:flush()
   else
     self:sync()
   end
+  if self:mid_frame() then
+    -- shown when it ends; this is for a frame that never does
+    if not self.frame_timer then
+      self.frame_timer = true
+      vim.defer_fn(function()
+        self.frame_timer = false
+        if not self.destroyed then self:schedule_flush() end
+      end, FRAME_MAX_MS)
+    end
+    return
+  end
+  self.flushed_at = uv.now()
   local buf, vt = self.buf, self.vt
   local rows, texts = {}, {}
   for r = 0, vt.rows - 1 do
@@ -405,20 +464,26 @@ function Session:flush()
     for i, line in ipairs(self.hist) do self:paint(i - 1, line) end
     self.live = {}
   end
-  if self.clear_hist then
-    api.nvim_buf_set_lines(buf, 0, self.hist_n, false, {})
-    self.hist_n, self.hist, self.clear_hist = 0, {}, false
-  end
-  if #self.pending_sb > 0 then
-    local lines = {}
-    for i, line in ipairs(self.pending_sb) do
-      lines[i] = line.text
-      self.hist[self.hist_n + i] = { text = line.text, runs = line.runs }
+  if self.clear_hist or #self.pending_sb > 0 then
+    -- After a clear Claude prints the conversation again. Lines that come out the same
+    -- are kept, so the window does not jump.
+    local keep, old_n = self.hist_n, self.hist_n
+    if self.clear_hist then
+      keep = 0
+      while self.hist[keep + 1] and self.pending_sb[keep + 1]
+          and self.hist[keep + 1].text == self.pending_sb[keep + 1].text do keep = keep + 1 end
     end
-    api.nvim_buf_set_lines(buf, self.hist_n, self.hist_n, false, lines)
-    for i, line in ipairs(self.pending_sb) do self:paint(self.hist_n + i - 1, line) end
-    self.hist_n = self.hist_n + #lines
-    self.pending_sb = {}
+    local skip = self.clear_hist and keep or 0
+    local lines = {}
+    for i = keep + 1, old_n do self.hist[i] = nil end
+    for i = skip + 1, #self.pending_sb do
+      local line = self.pending_sb[i]
+      lines[#lines + 1] = line.text
+      self.hist[keep + #lines] = { text = line.text, runs = line.runs }
+    end
+    api.nvim_buf_set_lines(buf, keep, old_n, false, lines)
+    for i = 1, #lines do self:paint(keep + i - 1, self.hist[keep + i]) end
+    self.hist_n, self.pending_sb, self.clear_hist = keep + #lines, {}, false
   end
 
   -- The prompt box keeps its place while a dialog hides it; a field is read anew.
@@ -566,7 +631,7 @@ function Session:flush()
     end
   end
   if inserting and self.region and not self.dialog_insert and not self:cursor_in_region(win) then
-    self:clamp(win)
+    self:goto_lkl(win) -- the box was gone for a moment: back to where typing stopped
   end
   self:update_modifiable()
   self.rendering = false

@@ -99,6 +99,7 @@ The prompt box rows are replaced by the prompt text, one buffer line per prompt 
 
 - Relies on Neovim internals (libvterm symbols and struct layouts) and on an undocumented Claude Code environment variable. Both are covered by the test suite, which also runs on a schedule against the latest Claude Code.
 - Undo is disabled in the buffer.
+- Claude is started with an empty `TMUX` variable, because it stops marking its redraws inside tmux. Set `env = { TMUX = vim.env.TMUX }` to pass it on.
 - Claude wraps long prompt lines itself. When it fills the prompt on its own (history recall, for example), a wrapped line cannot always be told apart from a real line break; the next edit then rewrites the whole prompt instead of just the difference.
 - Large pastes become Claude's `[Pasted text #N]` placeholder, as they do in Claude itself.
 - History lines keep the width they had when they scrolled off.

@@ -256,6 +256,14 @@ return {
     local url = 'https://example.com/neo-claude-test'
     feed('iReply with exactly one markdown link labeled "the docs" pointing to ' .. url
       .. ' then 50 lines each containing only the word filler. Do not use tools.<CR><Esc>')
+    -- typing while the answer comes in lands where it should
+    local typed = {}
+    for i = 1, 60 do
+      typed[i] = 'n' .. i
+      feed((i == 1 and 'i' or 'A ') .. typed[i] .. '<Esc>', 60)
+    end
+    t.eq(table.concat(typed, ' '), table.concat(session:region_lines(), '\n'))
+    t.eq(table.concat(typed, ' '), wait_prompt(table.concat(typed, ' ')))
     local ns = api.nvim_get_namespaces()['neo-claude.link']
     local mark
     t.ok(vim.wait(90000, function()
