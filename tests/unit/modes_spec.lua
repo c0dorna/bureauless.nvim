@@ -3,7 +3,7 @@
 -- only a Neovim with a user interface stays in insert mode between keys.
 local root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h')
 
--- Keys P, X, Y and S come from the test and change the screen; they are not recorded.
+-- Keys P, X, Y, S, Q, R, V and W come from the test and change the screen; they are not recorded.
 local SCRIPT = [[
 stty raw -echo
 rule=$(printf '─%.0s' $(seq 80))
@@ -15,12 +15,15 @@ prompt
 while IFS= read -rsn1 k; do
   case $k in
     P) prompt ;; X) options 'First?' ;; Y) options 'Second?' ;; S) search ;;
+    Q) options 'Ask  Color   Pets\r\n Color?' ;; R) options 'Ask  Color ✔  Pets\r\n Pets?' ;;
+    V) options 'Bash command\r\n ls' ;; W) options 'Bash command\r\n rm (all) 2' ;;
     *) printf '%q\n' "$k" >> "$LOG" ;;
   esac
 done
 ]]
 
 local function start(t)
+  t.eq(nil, require('neo-claude.vterm').check()) -- or the second Neovim would stop at an error prompt
   local log = vim.fn.tempname()
   local ch = vim.fn.jobstart({ vim.v.progpath, '--embed', '--clean' }, { rpc = true })
   local e = {}
@@ -130,17 +133,29 @@ return {
     vim.wait(500) -- the pause
     e.keys('2')
     t.eq('2', e.sent())
-    -- the same when one dialog replaces another, except after an answer
-    e.lua('S.own_at = nil; vim.fn.chansend(S.chan, "Y")')
+  end),
+  ['an answer does not carry over to the next permission prompt'] = with(function(t, e)
+    e.screen('V')
+    e.keys('i')
+    e.keys('1')
+    e.lua('vim.fn.chansend(S.chan, "W")') -- same title, another command
     vim.wait(200)
     e.keys('1')
-    t.eq('', e.sent())
-    vim.wait(500)
     e.keys('<CR>')
-    e.lua('vim.fn.chansend(S.chan, "X")')
-    vim.wait(200)
+    t.eq('1', e.sent())
+    vim.wait(500)
+    e.keys('<Down>')
+    e.keys('2')
+    t.eq('<B>2', e.sent())
+  end),
+  ['the next question of a set takes keys at once'] = with(function(t, e)
+    e.screen('Q')
+    e.keys('i')
     e.keys('1')
-    t.eq('<CR>1', e.sent())
+    e.lua('vim.fn.chansend(S.chan, "R")')
+    vim.wait(200)
+    e.keys('2')
+    t.eq('12', e.sent())
   end),
   ['keys for a dialog that closed do not reach the prompt'] = with(function(t, e)
     e.screen('X')

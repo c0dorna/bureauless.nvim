@@ -81,6 +81,17 @@ return {
     rows[3] = '❯ 1. Yes'
     t.eq(2, input.find_selected(rows, 40))
   end,
+  ['dialog_head: tells prompts with the same title apart, not steps within one'] = function(t)
+    local R = ('─'):rep(20)
+    local function head(cmd, sel)
+      return input.dialog_head({ 'chat', R, ' Bash command', ' ' .. cmd, sel == 1 and ' ❯ 1. Yes' or '   1. Yes',
+        sel == 2 and ' ❯ 2. No' or '   2. No', '' }, 20)
+    end
+    t.eq(head('ls', 1), head('ls', 2))
+    t.ok(head('rm a1', 1) ~= head('rm a2', 1))
+    t.ok(head('rm é', 1) ~= head('rm ü', 1))
+    t.eq(nil, input.dialog_head({ R, ' Settings', ' ❯ Theme', '   Model' }, 20))
+  end,
   ['read_text: newline vs soft wrap'] = function(t)
     t.eq({ 'abc\ndef', false }, { input.read_text({ 'abc', 'def' }, 10) })
     t.eq({ '123456789xyz', true }, { input.read_text({ '123456789', 'xyz' }, 10) })

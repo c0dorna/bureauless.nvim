@@ -72,6 +72,19 @@ function M.dialog_id(rows, cols)
   return first and (rows[first]:gsub('%d', '')) or nil
 end
 
+function M.without_checks(text) return (text:gsub('✔', ''):gsub('☐', ''):gsub('☒', ''):gsub('[ \t]+', ' ')) end
+
+--- What a dialog with numbered options is about: all of its text above them, without check
+--- marks. Nil for other dialogs.
+function M.dialog_head(rows, cols)
+  local top = dialog_top(rows, cols)
+  for r = (top or #rows) + 1, #rows do
+    if rows[r]:find('^%s*%d+%.%s') or rows[r]:find('^%s*❯%s*%d+%.%s') then
+      return M.without_checks(table.concat(rows, '\n', top + 1, r - 1))
+    end
+  end
+end
+
 --- Locates the free text field of a menu ("❯ 3. Type something else") around the cursor:
 --- the selected, numbered option plus the rows its text continues on.
 --- @param rows string[] screen row texts

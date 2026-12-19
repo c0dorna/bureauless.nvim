@@ -38,7 +38,7 @@ local ECHO_MS = 2000 -- longest wait for typed text to show up before a key like
 -- frame caught mid-redraw.
 local DIALOG_MS = 150
 -- A dialog that opens while the user is typing ignores keys until a pause this long, unless
--- it came within OWN_MS of a key that was meant to open it.
+-- it came within OWN_MS of a /command.
 local GUARD_MS, OWN_MS = 400, 1000
 local KEY_UP, KEY_DOWN = '\27[A', '\27[B'
 -- Flags that already pick which conversation Claude opens.
@@ -314,7 +314,7 @@ end
 --- A dialog's identity without the parts that change while it is being used: check marks
 --- and counters.
 local function dialog_name(id)
-  return (id:gsub('%b()', ''):gsub('[✔☐☒]', ''):gsub('%s+', ' '):gsub(' $', ''))
+  return (input.without_checks(id:gsub('%b()', '')):gsub(' $', ''))
 end
 
 --- What is editable on Claude's screen: the prompt box, or the focused free text option
@@ -620,17 +620,24 @@ function Session:flush()
   self.rendering = false
 end
 
---- Notes where keys typed from now on will go: the prompt box or a certain dialog.
+--- Notes where keys typed from now on will go: the prompt box or a certain dialog. Titles
+--- are not enough to tell permission prompts apart ("Bash command"), so everything above
+--- numbered options counts too.
 function Session:arrive(texts, inserting)
-  local where = self.region and not self.region.field and 'prompt'
-  if not where and self.dialog then where = 'dialog ' .. dialog_name(input.dialog_id(texts, self.vt.cols) or '') end
+  local where, name = self.region and not self.region.field and 'prompt', nil
+  local searches = false
+  if not where and self.dialog then
+    name = dialog_name(input.dialog_id(texts, self.vt.cols) or '')
+    for _, text in ipairs(texts) do searches = searches or text:find('⌕', 1, true) ~= nil end
+    where = 'dialog ' .. (not searches and input.dialog_head(texts, self.vt.cols) or name)
+  end
   if not where or where == self.where then return end
-  self.where = where
-  self.searches = false
-  for _, text in ipairs(texts) do self.searches = self.searches or text:find('⌕', 1, true) ~= nil end
-  local own = uv.now() - (self.own_at or -OWN_MS) < OWN_MS
-  self.guard = where ~= 'prompt' and inserting and not own and uv.now() + GUARD_MS or nil
-  self.own_at = nil
+  -- No pause is needed after a command that opens a dialog, nor between the questions of
+  -- one set. Anything else may be a permission prompt that nobody has read yet.
+  local expected = uv.now() - (self.command_at or -OWN_MS) < OWN_MS
+    or name ~= nil and name == self.dialog_title and name:find('^ ?Ask ') ~= nil
+  self.guard = name and inserting and not expected and uv.now() + GUARD_MS or nil
+  self.where, self.dialog_title, self.searches, self.command_at = where, name, searches, nil
 end
 
 --- Whether a key typed into a dialog must be ignored, because the dialog came up in the
@@ -652,9 +659,6 @@ function Session:dialog_send(bytes, alone)
   if not self.vt.cursor_visible and not self.searches then
     -- No text field: Claude would take these two for arrow keys.
     if bytes == 'j' or bytes == 'k' then return end
-    if bytes:find('^[%c%d]$') then self.own_at = uv.now() end -- arrows never open a dialog
-  elseif bytes == '\r' or bytes == '\t' then
-    self.own_at = uv.now()
   end
   self:send(bytes, alone)
 end
@@ -1142,16 +1146,13 @@ end
 function Session:submit()
   self:sync()
   if self.region.field then
-    if not self:guarded() then
-      self.own_at = uv.now()
-      self:send('\r', true)
-    end
+    if not self:guarded() then self:send('\r', true) end
     return
   end
   local lines = self:region_lines()
   local rel, col = self:cursor_in_region()
   local before = rel and lines[rel + 1]:sub(1, col) or ''
-  if self.shadow:find('^/') then self.own_at = uv.now() end -- may open a dialog
+  if self.shadow:find('^/') then self.command_at = uv.now() end -- may open a dialog
   self:send('\r', true)
   -- Enter can also pick a completion (/command, @file) or, after a backslash, break the
   -- line. Then the new text is read from the screen.
@@ -1243,7 +1244,7 @@ function Session:keymaps()
   end
 
   if o.interrupt then
-    map({ 'n', 'i' }, o.interrupt, function() self.own_at = uv.now(); self:sync(); self:send('\27', true, true) end)
+    map({ 'n', 'i' }, o.interrupt, function() self:sync(); self:send('\27', true, true) end)
   end
   if o.esc_interrupts then map('n', '<Esc>', function() self:send('\27', true, true) end) end
   for _, lhs in ipairs(o.passthrough.n or {}) do
