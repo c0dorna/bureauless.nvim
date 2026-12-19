@@ -191,4 +191,18 @@ return {
     t.eq('first1 word then \nthird.', line())
     t.eq('i', e.mode())
   end),
+  ['closing ends Claude and goes back to the buffer from before'] = with(function(t, e)
+    local pid = e.lua('return vim.fn.jobpid(S.chan)')
+    e.keys('idraft')
+    e.lua([[
+      S.opts.on_close = function(win, empty) CLOSED = { win == vim.api.nvim_get_current_win(), empty } end
+      BUF = S.buf
+      require('neo-claude').close()
+    ]])
+    t.eq({ true, true }, e.lua('return CLOSED'))
+    t.eq({ false, '', 0 }, e.lua('return { vim.api.nvim_buf_is_valid(BUF), vim.fn.bufname(), vim.tbl_count(require("neo-claude.session").by_buf) }'))
+    t.ok(vim.wait(4000, function() return vim.uv.kill(pid, 0) ~= 0 end, 20), 'Claude still runs')
+    vim.wait(50)
+    t.eq('n', e.mode())
+  end),
 }

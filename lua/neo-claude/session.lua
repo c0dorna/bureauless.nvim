@@ -62,7 +62,8 @@ end
 
 -- Session lifecycle ---------------------------------------------------------------
 
-function M.open(args)
+--- @param prev integer? buffer to go back to when the session is closed (default: the one shown now)
+function M.open(args, prev)
   local err = vterm.check()
   if err then
     vim.notify('neo-claude: ' .. err, vim.log.levels.ERROR)
@@ -92,6 +93,7 @@ function M.open(args)
   vim.b[self.buf].airline_whitespace_checks = {} -- this is not a file to keep tidy
   self:set_name('NeoClaude')
   local win = api.nvim_get_current_win()
+  self.prev = prev or api.nvim_win_get_buf(win)
   api.nvim_win_set_buf(win, self.buf)
   self:setup_window(win)
   bo.filetype = 'neo-claude'
@@ -206,6 +208,7 @@ function Session:on_exit(code)
   self.exited = true
   if not api.nvim_buf_is_valid(self.buf) then return end
   self:flush()
+  if code == 0 and self.opts.close_on_exit and self.ready then return self:close() end
   self.rendering = true
   vim.bo[self.buf].modifiable = true
   api.nvim_buf_set_lines(self.buf, -1, -1, false, { '', ('[claude exited with code %d]'):format(code) })
@@ -236,6 +239,27 @@ function Session:resume_args()
     i = i + 1
   end
   return vim.list_extend(out, { '--resume', id })
+end
+
+--- Ends Claude and removes the buffer. Windows that showed it go back to the buffer from
+--- before, or to an empty one.
+function Session:close()
+  if not api.nvim_buf_is_valid(self.buf) then return self:destroy() end
+  local prev = self.prev
+  if not (prev and api.nvim_buf_is_valid(prev) and prev ~= self.buf) then prev = nil end
+  if not prev then prev = api.nvim_create_buf(true, false) end
+  local empty = api.nvim_buf_get_name(prev) == '' and vim.bo[prev].buftype == '' and not vim.bo[prev].modified
+  if api.nvim_get_current_buf() == self.buf then vim.cmd.stopinsert() end
+  local wins = vim.fn.win_findbuf(self.buf)
+  for _, win in ipairs(wins) do api.nvim_win_set_buf(win, prev) end
+  self:destroy()
+  pcall(api.nvim_buf_delete, self.buf, { force = true })
+  if not self.opts.on_close then return end
+  for _, win in ipairs(wins) do
+    if api.nvim_win_is_valid(win) then
+      api.nvim_win_call(win, function() self.opts.on_close(win, empty) end)
+    end
+  end
 end
 
 function Session:destroy()
@@ -482,7 +506,7 @@ function Session:flush()
   local reg = self:locate(texts, crow, ccol)
   local old = self.region
   if reg then
-    self.no_region_since = nil
+    self.no_region_since, self.ready = nil, true
   elseif not self.exited then
     -- Keep the last frame until the prompt box is gone for good: a frame caught
     -- mid-redraw would make the prompt read-only under the user's fingers.

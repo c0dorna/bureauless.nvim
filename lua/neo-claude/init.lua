@@ -11,6 +11,14 @@ function M.open(args)
   return require('neo-claude.session').open(args)
 end
 
+--- Ends the session of the given buffer (default: current) and goes back to what its window
+--- showed before. Closing only the window keeps Claude running, like any hidden buffer.
+function M.close(buf)
+  local s = M.get(buf)
+  if not s then return vim.notify('neo-claude: no session in this buffer', vim.log.levels.WARN) end
+  s:close()
+end
+
 --- Reloads the plugin's Lua code and restarts every open session on the code just
 --- loaded, in the same window and on the same conversation (`claude --resume`).
 --- Meant for working on the plugin itself.
@@ -19,7 +27,7 @@ function M.reload()
   local opts = require('neo-claude.config').options
   local todo = {}
   for buf, s in pairs(require('neo-claude.session').by_buf) do
-    todo[#todo + 1] = { buf = buf, win = s:win(), args = s:resume_args() }
+    todo[#todo + 1] = { buf = buf, win = s:win(), args = s:resume_args(), prev = s.prev }
     s:destroy()
   end
   for name in pairs(package.loaded) do
@@ -34,7 +42,7 @@ function M.reload()
         vim.bo[tmp].bufhidden = 'wipe'
         api.nvim_win_set_buf(t.win, tmp)
         pcall(api.nvim_buf_delete, t.buf, { force = true })
-        require('neo-claude.session').open(t.args)
+        require('neo-claude.session').open(t.args, t.prev)
       end)
     else
       pcall(api.nvim_buf_delete, t.buf, { force = true })

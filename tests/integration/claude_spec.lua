@@ -502,4 +502,18 @@ return {
     t.eq(win, api.nvim_get_current_win())
     t.ok(vim.wait(8000, function() return session.region ~= nil and not session.dialog end, 50), 'Claude is still waiting')
   end,
+  ['9e /exit closes the buffer'] = function(t)
+    setup(t)
+    local buf, closed = session.buf, nil
+    session.opts.on_close = function(_, empty) closed = { empty } end
+    feed('i/exit <Esc>')
+    api.nvim_feedkeys(termcodes('i<CR><Esc>'), 'mx', false)
+    -- Claude asks first while a command from an earlier test still runs
+    if vim.wait(3000, function() return closed or session.dialog end, 50) and not closed then
+      api.nvim_feedkeys(termcodes('i<CR><Esc>'), 'mx', false)
+    end
+    t.ok(vim.wait(8000, function() return closed end, 50), 'not closed')
+    t.eq(false, api.nvim_buf_is_valid(buf))
+    session = nil
+  end,
 }

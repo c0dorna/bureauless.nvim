@@ -10,6 +10,11 @@ M.defaults = {
   --- Open files that Claude hands to $EDITOR (/memory, /keybindings) in a split of this
   --- Neovim. Closing the split goes back to Claude. `false` leaves $EDITOR alone.
   editor = true,
+  --- Close the buffer when Claude ends by itself without an error, as after /exit.
+  close_on_exit = true,
+  --- Called in each window that showed a closed session, as on_close(win, empty). The window
+  --- is back on the buffer it had before; `empty` is true when there was none.
+  on_close = nil,
   --- Extra environment variables for the Claude process.
   env = {},
   keys = {

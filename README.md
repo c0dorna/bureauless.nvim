@@ -70,6 +70,16 @@ When a dialog comes up while you are typing, it ignores your keys until you paus
 
 Files that Claude hands to an editor (`/memory`, `/keybindings`) open in a split of your Neovim. Close the split to go back to Claude.
 
+## Closing
+
+Closing the window (`:q`) only hides the buffer, and Claude keeps running: `:b NeoClaude` brings it back. Quitting Neovim ends it.
+
+`:NeoClaudeClose` ends Claude, stops its background commands, removes the buffer and puts back the buffer the window showed before. `/exit` does the same, but Claude asks first when something still runs. The conversation is kept by Claude, for `/resume`. To do something else with the window, for example open the file explorer when there was nothing in it before:
+
+```lua
+on_close = function(win, empty) if empty then vim.cmd.edit('.') end end
+```
+
 ## Configuration
 
 Defaults:
@@ -79,6 +89,8 @@ require('neo-claude').setup({
   cmd = { 'claude' },
   full_history = true,   -- keep the whole conversation in the buffer (see below)
   editor = true,         -- open files for $EDITOR in a split of this Neovim
+  close_on_exit = true,  -- close the buffer after /exit
+  on_close = nil,        -- function(win, empty), see "Closing"
   env = {},
   keys = {
     open_link = '<CR>',
