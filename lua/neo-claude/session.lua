@@ -414,7 +414,7 @@ end
 --- Compares the prompt on Claude's screen with the buffer's copy. The copy is what the
 --- user typed, so it wins until the screen has clearly settled on something else: a
 --- frame caught mid-redraw, or Claude being busy and drawing late, must not undo typing
---- or move the insertion point.
+--- or move the insertion point. Returns true when the text was taken over from Claude.
 function Session:read_back(reg, rows, crow, ccol)
   if #self.queue > 0 or self.dirty_edit then return end
   local now = uv.now()
@@ -440,8 +440,10 @@ function Session:read_back(reg, rows, crow, ccol)
   if idle < (self.last_alone and SETTLE_MS or LAG_MS) or now - self.seen_at < STILL_MS then
     return self:recheck(STILL_MS)
   end
-  if not same then self.shadow, self.guessed = text, guessed end
   self.claude_cur, self.stale, self.seen, self.submitted = cur, false, nil, nil
+  if same then return end
+  self.shadow, self.guessed, self.lkl = text, guessed, cur
+  return true
 end
 
 function Session:flush()
@@ -535,7 +537,7 @@ function Session:flush()
   if (reg and reg.key ~= self.region_key) or (not reg and old and old.field) then
     self:switch_region(reg, rows, crow, ccol)
   end
-  if reg then self:read_back(reg, rows, crow, ccol) end
+  local taken = reg and self:read_back(reg, rows, crow, ccol)
   local live_row = {} -- screen row to index in `live`
 
   local live, region_start, region_count = {}, nil, 0
@@ -628,7 +630,9 @@ function Session:flush()
   if rel and not inserting and self.dialog and not self.region then self:goto_selection(win) end
 
   if win and not self.dialog_insert then
-    if rel and self.region then
+    if rel and self.region and taken then
+      self:goto_lkl(win) -- text from Claude (history, completion) comes with its cursor
+    elseif rel and self.region then
       local row = self.region.start + math.min(rel[1], self.region.count - 1)
       local len = #(api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or '')
       pcall(api.nvim_win_set_cursor, win, { row + 1, math.min(rel[2], len) })
@@ -844,6 +848,7 @@ function Session:send(bytes, alone, anywhere)
     self.queue[#self.queue + 1] = { bytes, 30, true, text, where }
   else
     for _, c in ipairs(chunks(bytes, self.opts.type_chunk)) do self.queue[#self.queue + 1] = { c, 2, false, nil, where } end
+    self.submitted = nil -- if the text just sent shows up again, this key brought it back
   end
   if self.pumping then return end
   self.pumping = true
