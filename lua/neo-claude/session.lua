@@ -32,6 +32,7 @@ local PREFIX_COLS = 2
 -- up when the last thing sent was plain typing (which it has no reason to change).
 local SETTLE_MS, STILL_MS, LAG_MS = 250, 100, 1500
 local HINT_MS = 2500
+local ECHO_MS = 2000 -- longest wait for typed text to show up before a key like <CR>
 -- The prompt box must stay gone this long before it counts as a dialog, so a frame
 -- caught mid-redraw does not kick the user out of insert mode.
 local DIALOG_MS = 150
@@ -681,6 +682,13 @@ function Session:claude_prompt_empty()
   return text ~= nil and not text:find('%S')
 end
 
+--- Whether Claude has drawn `text` (without blanks) in its prompt box. Long text may be
+--- shown as a placeholder.
+function Session:shows(text)
+  local now = self:screen_text()
+  return now ~= nil and (now:gsub('%s', '') == text or now:find('[Pasted text', 1, true) ~= nil)
+end
+
 -- Prompt box editing ---------------------------------------------------------------
 
 function Session:cursor_in_region(win)
@@ -736,8 +744,9 @@ function Session:send(bytes, alone)
   -- Keys sent alone (submit, interrupt, history) change Claude's prompt in ways the
   -- buffer's copy cannot predict; it is stale until the next read-back.
   if alone then
+    local text = self.region and (self.submitted or not self.stale) and self.shadow:gsub('%s', '') or nil
     self.stale = true
-    self.queue[#self.queue + 1] = { bytes, 30, true }
+    self.queue[#self.queue + 1] = { bytes, 30, true, text }
   else
     for _, c in ipairs(chunks(bytes, self.opts.type_chunk)) do self.queue[#self.queue + 1] = { c, 2 } end
   end
@@ -753,6 +762,11 @@ function Session:send(bytes, alone)
     item[2] = 0
     if wait > 2 and uv.now() - self.last_send < wait then
       return vim.defer_fn(step, wait)
+    end
+    -- A busy Claude reads this key together with the text before it, and takes both for
+    -- a paste. So the text has to be on its screen first.
+    if item[4] and uv.now() - self.last_send < ECHO_MS and not self:shows(item[4]) then
+      return vim.defer_fn(step, 10)
     end
     table.remove(self.queue, 1)
     -- Left on an empty prompt opens Claude's agents view and sends this session to

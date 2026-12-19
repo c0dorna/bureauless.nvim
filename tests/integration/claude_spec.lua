@@ -250,6 +250,16 @@ return {
     feed('cc<Esc>')
     t.eq('', wait_prompt(''))
   end,
+  ['7k enter submits even when Claude is too busy to read the text first'] = function(t)
+    setup(t)
+    local pid = vim.fn.jobpid(session.chan)
+    vim.uv.kill(pid, 'sigstop')
+    feed('i/clear' .. (' some longer words'):rep(7) .. '<CR><Esc>', 300)
+    vim.uv.kill(pid, 'sigcont')
+    t.eq('', wait_prompt(''))
+    vim.wait(500)
+    t.eq('', wait_prompt(''))
+  end,
   ['8 links open with <CR>, and history is kept'] = function(t)
     setup(t)
     if vim.env.NEO_CLAUDE_LIVE ~= '1' then t.skip('set NEO_CLAUDE_LIVE=1 to let Claude answer') end
