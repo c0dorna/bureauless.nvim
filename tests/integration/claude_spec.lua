@@ -1,6 +1,7 @@
--- Drives a real `claude` through the plugin. Needs Claude Code installed and logged
--- in. Tests that make Claude answer (and spend tokens) also need NEO_CLAUDE_LIVE=1.
+-- Drives a real `claude` through the plugin. Needs Claude Code installed, but no login:
+-- it talks to a stand-in for the API that gives the answers written here.
 local api = vim.api
+local fake = dofile(vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2)) .. '/../fake_api.lua')
 local session
 
 local function termcodes(s) return api.nvim_replace_termcodes(s, true, false, true) end
@@ -36,10 +37,11 @@ local function setup(t)
   if vim.fn.executable('claude') == 0 then t.skip('claude not installed') end
   vim.o.columns, vim.o.lines = 120, 40
   for _, k in ipairs({ 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID',
-    'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CODE_ENTRYPOINT' }) do
+    'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CODE_ENTRYPOINT',
+    'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_MODEL' }) do
     vim.env[k] = nil
   end
-  require('neo-claude').setup({ cmd = { 'claude', '--model', 'haiku', '--name', 'a title' } })
+  require('neo-claude').setup({ cmd = { 'claude', '--model', 'haiku', '--name', 'a title' }, env = fake.env() })
   session = require('neo-claude').open()
   t.ok(vim.wait(20000, function() return session.region ~= nil end, 100), 'prompt box never appeared')
   vim.wait(500)
@@ -262,10 +264,9 @@ return {
   end,
   ['8 links open with <CR>, and history is kept'] = function(t)
     setup(t)
-    if vim.env.NEO_CLAUDE_LIVE ~= '1' then t.skip('set NEO_CLAUDE_LIVE=1 to let Claude answer') end
     local url = 'https://example.com/neo-claude-test'
-    feed('iReply with exactly one markdown link labeled "the docs" pointing to ' .. url
-      .. ' then 50 lines each containing only the word filler. Do not use tools.<CR><Esc>')
+    fake.on('show the docs', { { text = '[the docs](' .. url .. ')' .. ('\n\nfiller'):rep(50), chunks = 80, pause = 50 } })
+    feed('ishow the docs<CR><Esc>')
     -- typing while the answer comes in lands where it should
     local typed = {}
     for i = 1, 60 do
@@ -298,7 +299,6 @@ return {
   end,
   ['9 the free text option of a question edits like the prompt'] = function(t)
     setup(t)
-    if vim.env.NEO_CLAUDE_LIVE ~= '1' then t.skip('set NEO_CLAUDE_LIVE=1 to let Claude answer') end
     -- what Claude shows in the field, and where its cursor is in that text
     local function field()
       local rows, texts = {}, {}
@@ -319,8 +319,10 @@ return {
       vim.wait(1800) -- the comparison with the screen must not disturb the buffer
       t.eq(text, (table.concat(session:region_lines(), '\n'):gsub('%s+$', '')))
     end
-    feed('iCall AskUserQuestion now with exactly one single-choice question: favourite color, options red and blue.'
-      .. ' Nothing else.<CR><Esc>')
+    fake.on('ask me', { { tool = 'AskUserQuestion', input = { questions = { { question = 'Favourite color?',
+      header = 'Color', multiSelect = false, options = { { label = 'Red', description = 'Like a rose' },
+        { label = 'Blue', description = 'Like the sky' } } } } } } })
+    feed('iask me<CR><Esc>')
     t.ok(vim.wait(60000, function() return session.menu and session.menu.first end, 100), 'no question appeared')
     vim.wait(500)
     local function row() return api.nvim_win_get_cursor(0)[1] - 1 - session.hist_n end

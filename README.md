@@ -112,9 +112,10 @@ The prompt box rows are replaced by the prompt text, one buffer line per prompt 
 
 ```sh
 nvim --headless --clean -l tests/run.lua unit
-nvim --headless --clean -l tests/run.lua integration                    # needs claude, logged in
-NEO_CLAUDE_LIVE=1 nvim --headless --clean -l tests/run.lua integration  # also lets Claude answer
+nvim --headless --clean -l tests/run.lua integration  # needs claude installed
 ```
+
+The integration tests run the real `claude` with a configuration of its own, against a local stand-in for the API (`tests/fake_api.lua`) that gives the answers written in the tests. They need no login and use no tokens.
 
 ## License
 
