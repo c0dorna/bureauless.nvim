@@ -361,44 +361,14 @@ local function clear(buf, first, last)
   for _, ns in ipairs({ ns_hl, ns_link, ns_prefix }) do api.nvim_buf_clear_namespace(buf, ns, first, last) end
 end
 
---- Strips the prefix columns of the prompt box or field from a screen row.
-local function strip(line, prefix)
-  local b = line.col_bytes[prefix] or #line.text
-  return line.text:sub(b + 1)
-end
-
---- A dialog's identity without the parts that change while it is being used: check marks
---- and counters.
-local function dialog_name(id)
-  return (input.without_checks(id:gsub('%b()', '')):gsub(' $', ''))
-end
-
---- What is editable on Claude's screen: the prompt box, or the focused free text option
---- of a dialog. An option only counts once it was seen empty with the cursor at its
---- start: some have a label Claude types after, which cannot be edited.
-function Session:locate(texts, crow, ccol)
-  local vt = self.vt
-  local reg = input.find_region(texts, crow, vt.cols)
-  if reg then
-    reg.prefix, reg.key = PREFIX_COLS, 'prompt'
-    return reg
+--- The argument hint Claude shows after a command ("/model [model]"), which nobody typed. It
+--- has a color; typed arguments have none. Returns the text before it, with the prefix.
+local function arg_hint(reg, row)
+  if reg.key ~= 'prompt' then return nil end
+  local head, run = row.text:match('^❯[^/%w]*/%S+ '), row.runs[#row.runs]
+  if head and run and run[1] == #head and next(run[3]) and row.text:find('^[%[<]', #head + 1) then
+    return head, row.text:sub(#head + 1)
   end
-  if not (self.dialog and vt.cursor_visible) then return nil end
-  local id = input.dialog_id(texts, vt.cols)
-  if not id then return nil end
-  local name = dialog_name(id)
-  local known = self.fields[name] or {}
-  reg = input.find_field(texts, crow, ccol, known)
-  if not reg then return nil end
-  if not known[reg.num] then
-    local empty = crow == reg.first and ccol == reg.prefix and (vt:cell_dim(crow, ccol)
-      or not vim.fn.strcharpart(texts[crow + 1], reg.prefix):find('%S'))
-    if not empty then return nil end
-    known[reg.num] = reg.prefix
-    self.fields[name] = known
-  end
-  reg.field, reg.id, reg.key = true, id, name .. reg.num
-  return reg
 end
 
 --- Text and cursor of the prompt box or field as Claude's screen shows them.
@@ -406,6 +376,8 @@ function Session:read_screen(reg, rows, crow, ccol)
   local stripped = {}
   for r = reg.first, reg.last do stripped[#stripped + 1] = strip(rows[r + 1], reg.prefix) end
   if self.vt:cell_dim(reg.first, reg.prefix) then return '', false, '' end -- dim placeholder
+  local head = arg_hint(reg, rows[reg.first + 1])
+  if head then stripped = { strip({ text = head, col_bytes = rows[reg.first + 1].col_bytes }, reg.prefix) } end
   local text, guessed = input.read_text(stripped, self.vt.cols - reg.prefix)
   if crow < reg.first or crow > reg.last then return text, guessed, nil end
   local before = vim.list_slice(stripped, 1, crow - reg.first)
@@ -593,6 +565,8 @@ function Session:flush()
       region_count = #plines
       local placeholder = reg.field and self.shadow == '' and vt:cell_dim(reg.first, reg.prefix)
         and strip(first_row, reg.prefix) or nil
+      local command, hint = arg_hint(reg, first_row)
+      if hint and command:sub(pb + 1) == self.shadow then placeholder = hint end
       for i, l in ipairs(plines) do
         local prefix = i == 1 and head or { { (' '):rep(reg.prefix), 'Normal' } }
         live[#live + 1] = { text = l, prefix = prefix, placeholder = placeholder,
