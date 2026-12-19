@@ -490,4 +490,16 @@ return {
       t.eq('', wait_prompt(''))
     end
   end,
+  ['9d files for $EDITOR open in a split'] = function(t)
+    setup(t)
+    local win = api.nvim_get_current_win()
+    if #vim.api.nvim_list_uis() == 0 and vim.v.servername == '' then vim.fn.serverstart() end
+    feed('i/keybindings <Esc>')
+    feed('i<CR><Esc>')
+    t.ok(vim.wait(8000, function() return vim.fn.expand('%:t') == 'keybindings.json' end, 50), vim.fn.expand('%'))
+    t.eq(2, #api.nvim_tabpage_list_wins(0))
+    vim.cmd.quit()
+    t.eq(win, api.nvim_get_current_win())
+    t.ok(vim.wait(8000, function() return session.region ~= nil and not session.dialog end, 50), 'Claude is still waiting')
+  end,
 }

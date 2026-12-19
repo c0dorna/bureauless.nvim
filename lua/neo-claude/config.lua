@@ -7,6 +7,9 @@ M.defaults = {
   --- (sets CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1). With `false`, the buffer only
   --- mirrors the visible screen.
   full_history = true,
+  --- Open files that Claude hands to $EDITOR (/memory, /keybindings) in a split of this
+  --- Neovim. Closing the split goes back to Claude. `false` leaves $EDITOR alone.
+  editor = true,
   --- Extra environment variables for the Claude process.
   env = {},
   keys = {

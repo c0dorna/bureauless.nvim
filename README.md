@@ -68,6 +68,8 @@ In a dialog, other keys typed in insert mode go to Claude too: option numbers, `
 
 When a dialog comes up while you are typing, it ignores your keys until you pause for a moment, so that they cannot answer a question you have not read.
 
+Files that Claude hands to an editor (`/memory`, `/keybindings`) open in a split of your Neovim. Close the split to go back to Claude.
+
 ## Configuration
 
 Defaults:
@@ -76,6 +78,7 @@ Defaults:
 require('neo-claude').setup({
   cmd = { 'claude' },
   full_history = true,   -- keep the whole conversation in the buffer (see below)
+  editor = true,         -- open files for $EDITOR in a split of this Neovim
   env = {},
   keys = {
     open_link = '<CR>',

@@ -108,6 +108,10 @@ function M.open(args)
   -- focus at all. By default Claude hides it and paints a block of its own into the text.
   local env = vim.tbl_extend('force', { TERM = 'xterm-256color', COLORTERM = 'truecolor',
     CLAUDE_CODE_NATIVE_CURSOR = '1' }, opts.env)
+  if opts.editor and not opts.env.EDITOR and not opts.env.VISUAL then
+    env.EDITOR = require('neo-claude.editor').command()
+    env.VISUAL, env.NEO_CLAUDE_BUF = env.EDITOR, tostring(self.buf)
+  end
   -- Claude marks where each redraw starts and ends, but not inside tmux. It is not: its
   -- terminal is this plugin.
   if not opts.env.TMUX then env.TMUX = '' end
