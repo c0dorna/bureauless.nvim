@@ -1074,6 +1074,13 @@ function Session:submit()
   if self.shadow:find('^/') or before:find('@%S*$') or before:find('\\$') then return end
   self.submitted = self.shadow:gsub('%s', '')
   self.shadow, self.claude_cur, self.lkl, self.guessed = '', 0, 0, false
+  -- Not left to `flush`, which may wait for a frame: until then the sent text would still be
+  -- here, and one more character would make it a new prompt.
+  self.rendering = true
+  vim.bo[self.buf].modifiable = true
+  api.nvim_buf_set_text(self.buf, self.region.start, 0, self.region.start + #lines - 1, #lines[#lines], {})
+  self.region.count = 1
+  self.rendering = false
   self:flush()
 end
 
