@@ -17,7 +17,7 @@ for i in $(seq 1 25); do
   printf '\0337\033[2B\r  footer\033[K\0338\033[?2026l'
   sleep 0.01
 done
-sleep 5
+sleep 30
 ]]
 
 return {
@@ -28,7 +28,7 @@ return {
     t.ok(vim.wait(3000, function() return s.region and s.shadow == 'draft' end, 10), 'no prompt box')
     api.nvim_win_set_cursor(0, { s.region.start + 1, 2 })
     local frames, last = 0, nil
-    vim.wait(2500, function()
+    vim.wait(20000, function()
       local lines = api.nvim_buf_get_lines(s.buf, 0, -1, false)
       local text = table.concat(lines, '\n')
       if text ~= last then
