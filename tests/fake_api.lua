@@ -9,14 +9,13 @@ local KEY = 'sk-ant-fake-key-for-the-test-suite'
 --- { text = '...', chunks = n?, pause = ms? } or { tool = 'Name', input = {...} }.
 function M.on(pattern, blocks) table.insert(M.replies, 1, { pattern, blocks }) end
 
---- Text of the last user message, unless it holds a tool's result. Claude may add
---- system messages after it.
+--- Text of the last user message, without tool results. Claude may add system messages
+--- after it.
 local function last_prompt(body)
   local msg = vim.iter(body.messages or {}):rev():find(function(m) return m.role == 'user' end) or {}
   if type(msg.content) == 'string' then return msg.content end
   local out = {}
   for _, b in ipairs(msg.content or {}) do
-    if b.type == 'tool_result' then return '' end
     out[#out + 1] = b.text
   end
   return table.concat(out, '\n')
