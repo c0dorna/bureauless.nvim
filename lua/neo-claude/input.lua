@@ -8,6 +8,12 @@ local PASTE, PASTE_MIN = { '\27[200~', '\27[201~' }, 16
 --- Whether keys from `plan` hold a paste.
 function M.has_paste(keys) return keys:find(PASTE[1], 1, true) ~= nil end
 
+--- Whether Claude may fold the paste in `keys` (it does from about 800 characters or a few lines).
+function M.may_fold(keys)
+  local text = keys:match('\27%[200~(.-)\27%[201~') or ''
+  return #text > 400 or select(2, text:gsub('\n', '')) > 1
+end
+
 local CHAR = '[%z\1-\127\194-\244][\128-\191]*'
 
 --- Claude folds a large paste into a placeholder, which its cursor keys, Backspace and
@@ -47,6 +53,13 @@ function M.len(s)
   if s:find('[', 1, true) then return #M.chars(s) end
   local n = 0
   for _ in s:gmatch(CHAR) do n = n + 1 end
+  return n
+end
+
+--- Number of placeholders in `s`.
+function M.folds(s)
+  local n = 0
+  for _, ch in ipairs(M.chars(s)) do if #ch > 4 then n = n + 1 end end
   return n
 end
 
@@ -245,19 +258,17 @@ end
 
 --- Reads the prompt text from the box's rows (already stripped of the 2-column prefix).
 --- Claude wraps long lines itself, at words, 2 columns short of the box width. A row
---- whose next word would not have fit is taken as wrapped; `guessed` reports whether
---- any such guess was needed.
+--- whose next word would not have fit is taken as wrapped.
 --- @param rows string[] stripped row texts
 --- @param width integer usable text width (screen cols minus prefix)
---- @return string text, boolean guessed
+--- @return string text
 function M.read_text(rows, width)
-  local out, guessed = {}, false
+  local out = {}
   for i, row in ipairs(rows) do
     out[#out + 1] = row
     if i < #rows then
       local len, word = M.len(row), M.len(rows[i + 1]:match('^%S*'))
       if word > 0 and len + 1 + word > width - 2 then
-        guessed = true
         -- a single word longer than a row is cut without a space
         local cut = len >= width - 3 and M.len(row:match('%S*$')) + word > width - 3
         if not cut and not row:find('%s$') then out[#out + 1] = ' ' end
@@ -266,7 +277,7 @@ function M.read_text(rows, width)
       end
     end
   end
-  return table.concat(out), guessed
+  return table.concat(out)
 end
 
 --- Position in `text` that matches Claude's cursor, given what its screen shows before
@@ -398,13 +409,18 @@ function M.plan(old, old_cur, new, new_cur)
   return table.concat(keys)
 end
 
---- Keystrokes that replace whatever Claude holds with `new`, without knowing the old
---- text exactly: go to the end, erase generously (extra backspaces at the start are
---- no-ops in Claude), retype.
---- @param upper integer upper bound on the old text's length in characters
-function M.replace(upper, new, new_cur)
-  local b = M.chars(new)
-  return M.KEY.right:rep(upper) .. M.KEY.backspace:rep(upper) .. typed(b, 1, #b) .. move(#b, new_cur)
+--- Puts what was typed into `old` meanwhile (which made it `edited`) into `new` at `cur`.
+--- @param at integer? cursor offset in `edited`
+--- @return string text, integer cursor
+function M.merge(old, edited, new, cur, at)
+  local a, b, c = M.chars(old), M.chars(edited), M.chars(new)
+  local p, s = 0, 0
+  while p < #a and p < #b and a[p + 1] == b[p + 1] do p = p + 1 end
+  while s < #a - p and s < #b - p and a[#a - s] == b[#b - s] do s = s + 1 end
+  local typed_text = table.concat(b, '', p + 1, #b - s)
+  local n = #b - s - p
+  return table.concat(c, '', 1, cur) .. typed_text .. table.concat(c, '', cur + 1),
+    cur + math.min(math.max((at or p + n) - p, 0), n)
 end
 
 return M

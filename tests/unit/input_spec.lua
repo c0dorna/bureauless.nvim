@@ -49,6 +49,10 @@ return {
     t.eq(false, input.has_paste(input.plan('ab', 1, 'a\nb', 2))) -- a line break on its own
     t.ok(input.has_paste(input.plan('', 0, ('x'):rep(17), 17)))
     t.eq(false, input.has_paste(input.plan('', 0, ('x'):rep(16), 16)))
+    t.eq(false, input.may_fold(input.plan('', 0, 'one\ntwo', 7)))
+    t.ok(input.may_fold(input.plan('', 0, 'one\ntwo\nthree', 13)))
+    t.ok(input.may_fold(input.plan('', 0, ('x'):rep(801), 801)))
+    t.eq(1, input.folds('a [Pasted text #2 +29 lines] [b]'))
   end,
   ['a placeholder for a paste is one character'] = function(t)
     local text = 'a [Pasted text #2 +29 lines]b[Image #1] [Pasted text #13][x]'
@@ -87,9 +91,11 @@ return {
   ['plan: no change, no keys'] = function(t)
     t.eq('', input.plan('abc', 1, 'abc', 1))
   end,
-  ['replace: rewrites with an overestimated length'] = function(t)
-    local k = input.replace(50, 'fresh\ntext', 2)
-    t.eq({ 'fresh\ntext', 2 }, { apply('stale stuff', 4, k) })
+  ['merge: what was typed meanwhile goes in at the cursor'] = function(t)
+    t.eq({ 'old prompt and', 14 }, { input.merge('', ' and', 'old prompt', 10) })
+    t.eq({ 'old prompt and', 12 }, { input.merge('', ' and', 'old prompt', 10, 2) })
+    t.eq({ 'reXcalled', 3 }, { input.merge('draft', 'dXraft', 'recalled', 2) })
+    t.eq({ 'recalled', 2 }, { input.merge('draft', 'drft', 'recalled', 2) })
   end,
   ['offset and position round-trip'] = function(t)
     local lines = { 'ab', 'cdé', '' }
@@ -137,8 +143,8 @@ return {
     t.eq(nil, input.dialog_head({ R, ' Settings', ' ❯ Theme', '   Model' }, 20))
   end,
   ['read_text: newline vs soft wrap'] = function(t)
-    t.eq({ 'abc\ndef', false }, { input.read_text({ 'abc', 'def' }, 10) })
-    t.eq({ '123456789xyz', true }, { input.read_text({ '123456789', 'xyz' }, 10) })
+    t.eq('abc\ndef', input.read_text({ 'abc', 'def' }, 10))
+    t.eq('123456789xyz', input.read_text({ '123456789', 'xyz' }, 10))
   end,
   ['plan: control characters are not typed as keys'] = function(t)
     t.eq('a\tb\nc', input.plan('', 0, 'a\27\tb\nc\3', 7):gsub(K.newline, '\n'):gsub('\27%[[CD]', ''):gsub('\27%[20[01]~', ''))
@@ -151,10 +157,10 @@ return {
   end,
   ['read_text: words wrapped at the edge are joined with a space'] = function(t)
     -- width 20: rows hold 18 columns
-    t.eq({ 'aaaa bbbb cccc dddd eeee', true }, { input.read_text({ 'aaaa bbbb cccc', 'dddd eeee' }, 20) })
-    t.eq({ 'aaaa\ndddd', false }, { input.read_text({ 'aaaa', 'dddd' }, 20) })
-    t.eq({ 'aaaa bbbb cccc\n\ndddd', false }, { input.read_text({ 'aaaa bbbb cccc', '', 'dddd' }, 20) })
-    t.eq({ ('x'):rep(27), true }, { input.read_text({ ('x'):rep(17), ('x'):rep(10) }, 20) })
+    t.eq('aaaa bbbb cccc dddd eeee', input.read_text({ 'aaaa bbbb cccc', 'dddd eeee' }, 20))
+    t.eq('aaaa\ndddd', input.read_text({ 'aaaa', 'dddd' }, 20))
+    t.eq('aaaa bbbb cccc\n\ndddd', input.read_text({ 'aaaa bbbb cccc', '', 'dddd' }, 20))
+    t.eq(('x'):rep(27), input.read_text({ ('x'):rep(17), ('x'):rep(10) }, 20))
   end,
   ['screen_cursor: the expected position wins where blanks are ambiguous'] = function(t)
     t.eq(6, input.screen_cursor('hello ', 6, 'hello'))

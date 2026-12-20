@@ -1,7 +1,7 @@
 -- Stand-in for Anthropic's API on localhost, so tests can drive the real `claude`
 -- without an account: what Claude "answers" is written in the test.
 local uv = vim.uv
-local M = { replies = {} }
+local M = { replies = {}, prompts = {} } -- `prompts`: every prompt Claude sent, in order
 
 local KEY = 'sk-ant-fake-key-for-the-test-suite'
 
@@ -23,6 +23,7 @@ end
 
 local function blocks_for(body)
   local prompt = last_prompt(body)
+  if body.tools and #body.tools > 0 then M.prompts[#M.prompts + 1] = prompt end
   for _, r in ipairs(body.tools and #body.tools > 0 and M.replies or {}) do
     if prompt:find(r[1], 1, true) then return r[2] end
   end

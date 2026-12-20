@@ -394,6 +394,102 @@ return {
     t.eq('--resume', args[#args - 1], vim.inspect(args))
     t.ok(args[#args]:find('^%x+%-%x+%-'), args[#args])
   end,
+  ['7r a canceled prompt comes back whole, and typing goes on in it'] = function(t)
+    setup(t)
+    fake.on('CANCELME', { { text = 'too late', pause = 4000 } })
+    local long = {}
+    for i = 1, 60 do long[i] = ('word%d%s'):format(i, ('xyzabc'):sub(1, i % 6)) end
+    local tall = {}
+    for i = 1, 45 do tall[i] = ('- item %d'):format(i) end
+    _G.NEO_CLAUDE_PASTE = table.concat(tall, '\n')
+    for name, case in pairs({
+      short = { 'CANCELME now' },
+      wrapped = { 'CANCELME ' .. table.concat(long, ' ') },
+      tall = { 'CANCELME\n' .. table.concat(tall, '\n') },
+      pasted = { 'CANCELME with ', '<Cmd>lua vim.api.nvim_paste(_G.NEO_CLAUDE_PASTE, true, -1)<CR>', ' after it' },
+    }) do
+      for _, pause in ipairs({ 0, 120, 900 }) do -- before, around and after Claude puts it back
+        local at = name .. ' ' .. pause
+        for _, part in ipairs(case) do
+          if part:find('^<Cmd>') then
+            feed('A' .. part .. '<Esc>', 900)
+          else
+            for _, word in ipairs(vim.split(part, '\n')) do
+              if word ~= part and word ~= 'CANCELME' then feed('A<C-j><Esc>', 5) end
+              for i = 1, #word, 12 do feed('A' .. word:sub(i, i + 11) .. '<Esc>', 5) end
+            end
+          end
+        end
+        vim.wait(name == 'pasted' and 1200 or 700)
+        local want = table.concat(session:region_lines(), '\n')
+        feed('A<CR><Esc>', 500)
+        feed('i<C-c><Esc>', pause)
+        for _, c in ipairs({ ' and', ' then', ' more' }) do want = want .. c; feed('A' .. c .. '<Esc>', 60) end
+        vim.wait(1800)
+        local have = table.concat(session:region_lines(), '\n')
+        local function unnumbered(x) return (x:gsub('text #%d+', 'text #')) end -- Claude may count on
+        t.eq(unnumbered(want), unnumbered(have), at)
+        fake.prompts = {}
+        feed('A<CR><Esc>', 700)
+        local sent = fake.prompts[#fake.prompts] or ''
+        if name == 'pasted' then
+          t.ok(sent:find(_G.NEO_CLAUDE_PASTE, 1, true) and sent:find('CANCELME with ', 1, true) and sent:find(' after it and then more', 1, true),
+            at .. ': sent ' .. sent)
+        else
+          -- Claude may put a reminder of its own before it
+          t.eq('\n' .. want, ('\n' .. sent):sub(-#want - 1), at)
+        end
+        feed('i<C-c><Esc>', 1000)
+        feed('cc<Esc>', 0)
+        local first = session.region.start
+        api.nvim_buf_set_lines(session.buf, first, first + session.region.count, false, { '' })
+        t.eq('', wait_prompt(''), at)
+        vim.wait(500)
+      end
+    end
+  end,
+  ['7s typing on a recalled prompt changes only what is typed'] = function(t)
+    setup(t)
+    local long = {}
+    for i = 1, 60 do long[i] = ('recall%d%s'):format(i, ('xyzabc'):sub(1, i % 6)) end
+    local text = table.concat(long, ' ')
+    for i = 1, #text, 12 do feed('A' .. text:sub(i, i + 11) .. '<Esc>', 5) end
+    feed('A<CR><Esc>', 1500)
+    session.sent = {} -- as for one from an earlier session: known only from the screen
+    feed('i<Up><Esc>', 20)
+    feed('A now<Esc>', 1500)
+    feed('0wiX<Esc>', 1800)
+    local want = text:gsub(' ', ' X', 1) .. ' now'
+    t.eq(want, (table.concat(session:region_lines(), '\n')))
+    fake.prompts = {}
+    feed('A<CR><Esc>', 1200)
+    t.eq(want, (fake.prompts[#fake.prompts] or ''):sub(-#want))
+  end,
+  ['7t the history has every line once after a tall prompt and after resizing'] = function(t)
+    setup(t)
+    for i = 1, 4 do feed('imessage ' .. i .. '<CR><Esc>', 900) end
+    feed('ilong one<Esc>', 0)
+    for i = 1, 50 do feed('A<C-j><Esc>', 0); feed('Arow ' .. i .. '<Esc>', 25) end
+    vim.wait(1500)
+    local function once(what)
+      vim.wait(1500)
+      local seen = {}
+      for _, l in ipairs(api.nvim_buf_get_lines(session.buf, 0, -1, false)) do
+        local key = l:match('^  (row %d+)%s*$') or l:match('^(row %d+)$') or l:match('^❯ (message %d)%s*$')
+        if key then seen[key] = (seen[key] or 0) + 1 end
+      end
+      for i = 1, 50 do t.eq(1, seen['row ' .. i], what .. ', row ' .. i) end
+      for i = 1, 4 do t.eq(1, seen['message ' .. i], what .. ', message ' .. i) end
+    end
+    once('typed')
+    feed('A<CR><Esc>', 1500)
+    once('sent')
+    t.eq(0, session.extra_rows)
+    vim.cmd('belowright split | enew | resize 8 | wincmd p')
+    once('window made smaller')
+    vim.cmd('wincmd j | close!')
+    once('window made taller')
+  end,
   ['8 links open with <CR>, and history is kept'] = function(t)
     setup(t)
     local url = 'https://example.com/neo-claude-test'
@@ -441,7 +537,7 @@ return {
       local crow, ccol = session.vt:cursor()
       local reg = session:locate(texts, crow, ccol)
       if not reg or not reg.field then return nil end
-      local text, _, before = session:read_screen(reg, rows, crow, ccol)
+      local text, before = session:read_screen(reg, rows, crow, ccol)
       return text, before
     end
     local function shows(text, before)

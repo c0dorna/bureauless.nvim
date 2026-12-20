@@ -32,6 +32,14 @@ local PREFIX_COLS = 2
 -- a difference must hold still before it is believed, and how long Claude gets to catch
 -- up when the last thing sent was plain typing (which it has no reason to change).
 local SETTLE_MS, STILL_MS, LAG_MS = 250, 100, 1500
+-- A key such as the one for the prompt history may change Claude's prompt. Until it is read
+-- back, what is typed stays in the buffer: for this long at most, and after an interrupt for
+-- at least CANCEL_MS, since Claude takes a moment to put the canceled prompt back.
+local HOLD_MAX_MS, CANCEL_MS = 2000, 500
+-- The emulator gets GROW_ROWS more rows when the prompt box comes this close to its height:
+-- what scrolls off its top could not be read back.
+local GROW_ROWS, GROW_MAX, BOX_MARGIN = 50, 1000, 8
+local REDRAW_MS = 1000 -- how long Claude may take to draw on a resized screen
 local HINT_MS = 2500
 local ECHO_MS = 2000 -- longest wait for typed text to show up before a key like <CR>
 -- The prompt box must stay gone this long before it counts as a dialog: it may only be a
@@ -75,7 +83,8 @@ function M.open(args, prev)
   local self = setmetatable({
     opts = opts, hist_n = 0, hist = {}, live = {}, name = '', pending_sb = {}, queue = {}, last_send = 0,
     fields = {}, saved = {}, typed = {}, region_key = 'prompt',
-    shadow = '', claude_cur = 0, lkl = 0, guessed = false, dirty_edit = false, args = args,
+    waiting = {}, shadow = '', claude_cur = 0, lkl = 0, dirty_edit = false, args = args,
+    sent = {}, extra_rows = 0,
   }, Session)
   -- A known session id lets :NeoClaudeReload reopen the same conversation.
   if not vim.iter(args):any(function(a) return SESSION_FLAGS[a:match('^[^=]*')] end) then
@@ -216,7 +225,8 @@ end
 
 function Session:size(win)
   local info = vim.fn.getwininfo(win)[1]
-  return math.max(api.nvim_win_get_height(win), 5), math.max(api.nvim_win_get_width(win) - info.textoff, 20)
+  return math.max(api.nvim_win_get_height(win), 5) + self.extra_rows,
+    math.max(api.nvim_win_get_width(win) - info.textoff, 20)
 end
 
 function Session:setup_window(win)
@@ -477,33 +487,33 @@ end
 function Session:read_screen(reg, rows, crow, ccol)
   local stripped = {}
   for r = reg.first, reg.last do stripped[#stripped + 1] = strip(rows[r + 1], reg.prefix) end
-  if self.vt:cell_dim(reg.first, reg.prefix) then return '', false, '' end -- dim placeholder
+  if self.vt:cell_dim(reg.first, reg.prefix) then return '', '' end -- dim placeholder
   local head = arg_hint(reg, rows[reg.first + 1])
   if head then stripped = { strip({ text = head, col_bytes = rows[reg.first + 1].col_bytes }, reg.prefix) } end
-  local text, guessed = input.read_text(stripped, self.vt.cols - reg.prefix)
-  if crow < reg.first or crow > reg.last then return text, guessed, nil end
+  local text = input.read_text(stripped, self.vt.cols - reg.prefix)
+  if crow < reg.first or crow > reg.last then return text, nil end
   local before = vim.list_slice(stripped, 1, crow - reg.first)
   local line = rows[crow + 1]
   local from, to = line.col_bytes[reg.prefix] or #line.text, line.col_bytes[ccol] or #line.text
   before[#before + 1] = line.text:sub(from + 1, to)
     .. (' '):rep(ccol - math.max(vim.fn.strdisplaywidth(line.text), reg.prefix))
-  return text, guessed, table.concat(before, '\n')
+  return text, table.concat(before, '\n')
 end
 
 --- Makes the prompt box or a dialog field the text being edited. Each keeps its own copy.
 function Session:switch_region(reg, rows, crow, ccol)
   if self.region_key then
-    self.saved[self.region_key] = { self.shadow, self.claude_cur, self.lkl, self.guessed }
+    self.saved[self.region_key] = { self.shadow, self.claude_cur, self.lkl }
   end
   self.region_key = reg and reg.key or nil
   self.seen, self.submitted = nil, nil
   if not reg then return end
   local saved = self.saved[reg.key]
-  if saved then self.shadow, self.claude_cur, self.lkl, self.guessed = unpack(saved) end
+  if saved then self.shadow, self.claude_cur, self.lkl = unpack(saved) end
   if not reg.field then return end
-  local text, guessed, before = self:read_screen(reg, rows, crow, ccol)
+  local text, before = self:read_screen(reg, rows, crow, ccol)
   if not saved or text:gsub('%s', '') ~= self.shadow:gsub('%s', '') then
-    self.shadow, self.guessed = text, guessed
+    self.shadow = text
   end
   self.claude_cur = input.screen_cursor(self.shadow, saved and self.claude_cur, before or text)
   self.lkl, self.stale, self.dirty_edit = self.claude_cur, false, false
@@ -519,13 +529,23 @@ end
 --- frame caught mid-redraw, or Claude being busy and drawing late, must not undo typing
 --- or move the insertion point. Returns true when the text was taken over from Claude.
 function Session:read_back(reg, rows, crow, ccol)
-  if #self.queue > 0 or self.dirty_edit then return end
-  if reg.cut then return end -- only part of the text is on the screen
+  if #self.queue > 0 or self.dirty_edit and not self.hold then return end
+  if reg.cut then -- only part of the text is on the screen
+    if self.extra_rows >= GROW_MAX or not self.opts.full_history then self:release() end
+    return
+  end
   local now = uv.now()
   local idle = now - self.last_send
   if idle < SETTLE_MS then return self:recheck(SETTLE_MS - idle + 10) end
-  local text, guessed, before = self:read_screen(reg, rows, crow, ccol)
+  local text, before = self:read_screen(reg, rows, crow, ccol)
   local squeezed = text:gsub('%s', '')
+  -- A prompt sent before is known exactly, which its wrapped rows do not tell. Blanks at its
+  -- end only count if Claude's cursor is after them.
+  local known = self.sent[squeezed]
+  if known and before then
+    local at_end = before:gsub('%s', '') == squeezed
+    text = at_end and known:gsub('%s+$', '') .. before:match('%s*$') or known
+  end
   local same = squeezed == self.shadow:gsub('%s', '')
   local cur = self.claude_cur
   if text == '' then
@@ -534,20 +554,119 @@ function Session:read_back(reg, rows, crow, ccol)
     cur = input.screen_cursor(same and self.shadow or text, same and cur or nil, before)
   end
   if same and cur == self.claude_cur then
+    if self.hold and self.hold.cancel and (idle < CANCEL_MS or self:working() and idle < HOLD_MAX_MS) then
+      return self:recheck(STILL_MS)
+    end
     self.stale, self.seen = false, nil
+    self:release()
     return
   end
   -- Right after a submit Claude may still show the text it was sent.
   if self.submitted and squeezed == self.submitted and idle < LAG_MS then return self:recheck(STILL_MS) end
   local sig = ('%s\0%d\0%d'):format(text, crow, ccol)
   if sig ~= self.seen then self.seen, self.seen_at = sig, now end
-  if idle < (self.last_alone and SETTLE_MS or LAG_MS) or now - self.seen_at < STILL_MS then
+  local folded = self.hold and self.hold.paste and input.folds(text) > input.folds(self.shadow)
+  if idle < ((self.last_alone or folded) and SETTLE_MS or LAG_MS) or now - self.seen_at < STILL_MS then
     return self:recheck(STILL_MS)
   end
   self.claude_cur, self.stale, self.seen, self.submitted = cur, false, nil, nil
+  local old, edited = self.shadow, self.hold and self.dirty_edit and self.edited
+  self:release()
   if same then return end
-  self.shadow, self.guessed, self.lkl = text, guessed, cur
+  self.shadow, self.lkl = text, cur
+  if edited then -- typed meanwhile: goes in where Claude's cursor is
+    self.edited, self.lkl = input.merge(old, edited, text, cur, self.edited_at)
+  end
   return true
+end
+
+--- Runs `fn`, which needs Claude to have the buffer's text, once that can be sent.
+function Session:when_synced(fn)
+  if self.hold then
+    self.waiting[#self.waiting + 1] = fn
+    return self:schedule_flush()
+  end
+  self:sync()
+  fn()
+end
+
+--- Claude's prompt is known again: sends what was typed meanwhile.
+function Session:release()
+  if not self.hold then return end
+  self.hold = nil
+  local waiting = self.waiting
+  self.waiting = {}
+  vim.schedule(function()
+    if self.destroyed or not api.nvim_buf_is_valid(self.buf) then return end
+    self:sync()
+    for _, fn in ipairs(waiting) do
+      if self.region and not self.region.field then fn() end
+    end
+  end)
+end
+
+--- On a taller screen Claude also draws lines from before, which are in the history already,
+--- and may push some of them into it again: drops the older ones. Returns true when it did.
+function Session:drop_overlap(texts)
+  local before = math.min(self.grown.hist_n, self.hist_n)
+  local drawn = {}
+  for i = before + 1, self.hist_n do drawn[#drawn + 1] = self.hist[i].text end
+  vim.list_extend(drawn, texts)
+  for n = math.min(before, #drawn), 1, -1 do
+    local blank, i = true, 1
+    while i <= n and self.hist[before - n + i].text == drawn[i] do
+      blank = blank and not drawn[i]:find('%S')
+      i = i + 1
+    end
+    if i > n and not blank then
+      api.nvim_buf_set_lines(self.buf, before - n, before, false, {})
+      for k = before + 1, self.hist_n + n do self.hist[k - n] = self.hist[k] end
+      self.hist_n = self.hist_n - n
+      return true
+    end
+  end
+end
+
+--- On a shorter screen Claude draws only its last lines, and a line above those may have been
+--- dropped instead of moved to the history: takes it from the screen before.
+function Session:fill_gap(texts)
+  local old, best, first = self.shrunk.rows, 2, nil -- a match needs three rows
+  for q = 1, #old do
+    local n, blank = 0, true
+    while texts[n + 1] and old[q + n] and old[q + n].text == texts[n + 1] do
+      n = n + 1
+      blank = blank and not texts[n]:find('%S')
+    end
+    if n > best and not blank then best, first = n, q end
+  end
+  local moved = self.hist_n - self.shrunk.hist_n
+  if not first or moved < 0 or first - 1 <= moved then return end
+  -- What is above the first drawn line is known from before, so all from the gap on is replaced.
+  local base, same = self.shrunk.hist_n, 0
+  while same < moved and self.hist[base + same + 1].text == old[same + 1].text do same = same + 1 end
+  local lines = {}
+  for i = same + 1, first - 1 do lines[#lines + 1] = { text = old[i].text, runs = old[i].runs } end
+  api.nvim_buf_set_lines(self.buf, base + same, self.hist_n, false, vim.tbl_map(function(l) return l.text end, lines))
+  clear(self.buf, base + same, base + same + #lines)
+  for i, line in ipairs(lines) do
+    self.hist[base + same + i] = line
+    self:paint(base + same + i - 1, line)
+  end
+  self.hist_n = base + same + #lines
+end
+
+--- Makes the emulator tall enough for the whole prompt box, and puts it back after.
+function Session:fit(reg)
+  if not self.opts.full_history or not reg or reg.field then return end
+  local height, base = reg.last - reg.first + 1, self.vt.rows - self.extra_rows
+  if height > 1 and height + BOX_MARGIN > self.vt.rows and self.extra_rows < GROW_MAX then
+    self.extra_rows = self.extra_rows + GROW_ROWS
+  elseif self.extra_rows > 0 and (height == 1 or height + BOX_MARGIN + 4 <= base) then
+    self.extra_rows = 0
+  else
+    return
+  end
+  vim.schedule(function() if not self.destroyed then self:resize() end end)
 end
 
 function Session:flush()
@@ -572,6 +691,7 @@ function Session:flush()
   end
   self.flushed_at = uv.now()
   self:update_name()
+  self.edited = self.hold and self.dirty_edit and self.region and table.concat(self:region_lines(), '\n') or nil
   local buf, vt = self.buf, self.vt
   local rows, texts = {}, {}
   for r = 0, vt.rows - 1 do
@@ -603,6 +723,7 @@ function Session:flush()
       and cursor[1] - 1 < self.region.start + self.region.count then
     rel = { cursor[1] - 1 - self.region.start, cursor[2] }
   end
+  self.edited_at = rel and self.edited and input.offset(self:region_lines(), rel[1], rel[2]) or nil
   local inserting = win and win == api.nvim_get_current_win() and api.nvim_get_mode().mode:find('^i') ~= nil
   -- Stay at the bottom while typing, or when the window already shows the end.
   local follow = cursor and cursor[1] - 1 >= self.hist_n
@@ -641,11 +762,24 @@ function Session:flush()
     self.hist_n, self.pending_sb, self.clear_hist = keep + #lines, {}, false
   end
 
+  if self.grown then
+    if not self.clear_hist and self:drop_overlap(texts) or uv.now() - self.grown.at > REDRAW_MS then
+      self.grown = nil
+    end
+  end
+  if self.shrunk then
+    if not self.clear_hist then self:fill_gap(texts) end
+    if uv.now() - self.shrunk.at > REDRAW_MS then self.shrunk = nil end
+  end
+
   -- The prompt box keeps its place while a dialog hides it; a field is read anew.
   if (reg and reg.key ~= self.region_key) or (not reg and old and old.field) then
     self:switch_region(reg, rows, crow, ccol)
   end
+  self:fit(reg)
+  if not reg and (self.dialog or self.exited) then self:release() end
   local taken = reg and self:read_back(reg, rows, crow, ccol)
+  local body = reg and not reg.field and self.edited or self.shadow
   local live_row = {} -- screen row to index in `live`
 
   -- Claude's "esc" is another key here: <Esc> only leaves insert mode
@@ -672,12 +806,12 @@ function Session:flush()
       if at < pb then head[#head + 1] = { first_row.text:sub(at + 1, pb), 'Normal' } end
       local width = vim.fn.strdisplaywidth(first_row.text:sub(1, pb))
       if width < reg.prefix then head[#head + 1] = { (' '):rep(reg.prefix - width), 'Normal' } end
-      local plines = vim.split(self.shadow, '\n', { plain = true })
+      local plines = vim.split(body, '\n', { plain = true })
       region_count = #plines
       local placeholder = reg.field and self.shadow == '' and vt:cell_dim(reg.first, reg.prefix)
         and strip(first_row, reg.prefix) or nil
       local command, hint = arg_hint(reg, first_row)
-      if hint and command:sub(pb + 1) == self.shadow then placeholder = hint end
+      if hint and command:sub(pb + 1) == body then placeholder = hint end
       for i, l in ipairs(plines) do
         local prefix = i == 1 and head or { { (' '):rep(reg.prefix), 'Normal' } }
         live[#live + 1] = { text = l, prefix = prefix, placeholder = placeholder,
@@ -992,6 +1126,7 @@ function Session:send(bytes, alone, anywhere)
     local text = self.region and (self.submitted or not self.stale) and self.shadow:gsub('%s', '') or nil
     self.stale = true
     self.submitted = nil -- if the text just sent shows up again, this key brought it back
+    if bytes ~= '\r' and self.region and not self.region.field then self.hold = { cancel = bytes == '\27' } end
     self.queue[#self.queue + 1] = { bytes, 30, true, text, where }
   else
     for _, c in ipairs(chunks(bytes, self.opts.type_chunk)) do
@@ -1046,6 +1181,10 @@ end
 
 function Session:sync()
   if self.tainted or not self.region or not self.dirty_edit then return end
+  if self.hold and (#self.queue > 0 or uv.now() - self.last_send < HOLD_MAX_MS) then
+    return self:recheck(STILL_MS)
+  end
+  self:release()
   self.dirty_edit = false
   if self.region.count == 0 then
     self.rendering = true
@@ -1062,32 +1201,26 @@ function Session:sync()
   local lines = self:region_lines()
   local new = table.concat(lines, '\n')
   local rel, col = self:cursor_in_region()
-  if not self.guessed then
-    local at = rel and #table.concat(vim.list_slice(lines, 1, rel), '\n') + (rel > 0 and 1 or 0) + col
-    local fixed, at2 = input.mend(self.shadow, new, at)
-    if fixed ~= new then
-      new, lines = fixed, vim.split(fixed, '\n', { plain = true })
-      self.rendering = true
-      api.nvim_buf_set_lines(self.buf, self.region.start, self.region.start + self.region.count, false, lines)
-      self.region.count = #lines
-      self.rendering = false
-      if rel then
-        local before = vim.split(fixed:sub(1, at2), '\n', { plain = true })
-        rel, col = #before - 1, #before[#before]
-        pcall(api.nvim_win_set_cursor, win, { self.region.start + rel + 1, col })
-      end
+  local at = rel and #table.concat(vim.list_slice(lines, 1, rel), '\n') + (rel > 0 and 1 or 0) + col
+  local fixed, at2 = input.mend(self.shadow, new, at)
+  if fixed ~= new then
+    new, lines = fixed, vim.split(fixed, '\n', { plain = true })
+    self.rendering = true
+    api.nvim_buf_set_lines(self.buf, self.region.start, self.region.start + self.region.count, false, lines)
+    self.region.count = #lines
+    self.rendering = false
+    if rel then
+      local before = vim.split(fixed:sub(1, at2), '\n', { plain = true })
+      rel, col = #before - 1, #before[#before]
+      pcall(api.nvim_win_set_cursor, win, { self.region.start + rel + 1, col })
     end
   end
   local cur = rel and input.offset(lines, rel, col) or math.min(self.lkl, input.len(new))
-  local k
-  if self.guessed then
-    k = input.replace(input.len(self.shadow) + #lines + 1, new, cur)
-  else
-    k = input.plan(self.shadow, self.claude_cur, new, cur)
-  end
-  self.shadow, self.claude_cur, self.lkl, self.guessed = new, cur, cur, false
+  local k = input.plan(self.shadow, self.claude_cur, new, cur)
+  self.shadow, self.claude_cur, self.lkl = new, cur, cur
   -- Claude may fold the paste into a placeholder, which the buffer takes over once shown
   if input.has_paste(k) then self.stale = true end
+  if input.may_fold(k) then self.hold = { paste = true } end
   self:send(k)
 end
 
@@ -1219,6 +1352,12 @@ function Session:resize()
   if not win or self.exited then return end
   local rows, cols = self:size(win)
   if rows == self.vt.rows and cols == self.vt.cols then return end
+  if rows > self.vt.rows then
+    self.grown = { at = uv.now(), hist_n = self.hist_n + #self.pending_sb }
+  elseif rows < self.vt.rows and cols == self.vt.cols then
+    self.shrunk = { at = uv.now(), hist_n = self.hist_n + #self.pending_sb, rows = {} }
+    for r = 0, self.vt.rows - 1 do self.shrunk.rows[r + 1] = self.vt:row(r) end
+  end
   self.vt:resize(rows, cols)
   pcall(vim.fn.jobresize, self.chan, cols, rows)
   self:schedule_flush()
@@ -1375,9 +1514,17 @@ function Session:block_edits(on)
   end
 end
 
+--- Sends a key of Claude's that works on the prompt, after what was typed before it.
+function Session:press(bytes)
+  if self.hold and self.dirty_edit then return self:when_synced(function() self:send(bytes, true) end) end
+  self:sync()
+  self:send(bytes, true)
+end
+
 --- Sends the prompt. Claude empties its box, so the buffer does too, right away: text
 --- typed next is a new prompt even if Claude is slow to redraw.
 function Session:submit()
+  if self.hold and not self.region.field then return self:when_synced(function() self:submit() end) end
   self:sync()
   if self.region.field then
     if not self:guarded() then self:send('\r', true) end
@@ -1390,9 +1537,13 @@ function Session:submit()
   self:send('\r', true)
   -- Enter can also pick a completion (/command, @file) or, after a backslash, break the
   -- line. Then the new text is read from the screen.
-  if self.shadow:find('^/') or before:find('@%S*$') or before:find('\\$') then return end
+  if self.shadow:find('^/') or before:find('@%S*$') or before:find('\\$') then
+    self.hold = {}
+    return
+  end
   self.submitted = self.shadow:gsub('%s', '')
-  self.shadow, self.claude_cur, self.lkl, self.guessed = '', 0, 0, false
+  self.sent[self.submitted] = self.shadow
+  self.shadow, self.claude_cur, self.lkl = '', 0, 0
   -- Not left to `flush`, which may wait for a frame: until then the sent text would still be
   -- here, and one more character would make it a new prompt.
   self.rendering = true
@@ -1451,12 +1602,12 @@ function Session:keymaps()
     ['<C-u>'] = { prompt = at_start },
     ['<Up>'] = { prompt = function() -- first line: Claude's history, as in Claude
       if self:cursor_in_region() ~= 0 then return false end
-      self:sync(); self:send(KEY_UP, true)
+      self:press(KEY_UP)
       return true
     end },
     ['<Down>'] = { prompt = function()
       if self:cursor_in_region() ~= self.region.count - 1 then return false end
-      self:sync(); self:send(KEY_DOWN, true)
+      self:press(KEY_DOWN)
       return true
     end },
     ['<Left>'] = {}, ['<Right>'] = {}, ['<Home>'] = {}, ['<End>'] = {},
@@ -1473,9 +1624,8 @@ function Session:keymaps()
     local bytes = to and keys.encode(to)
     if bytes then
       imaps[lhs] = { dialog = bytes, prompt = function()
-        self:sync()
         if opens[bytes] then self.command_at = uv.now() end
-        self:send(bytes, true)
+        self:press(bytes)
         return true
       end }
     end
