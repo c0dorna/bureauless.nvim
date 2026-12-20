@@ -1,7 +1,7 @@
 local M = {}
 
 M.defaults = {
-  --- Command used to start Claude Code. Extra `:NeoClaude` arguments are appended.
+  --- Command used to start Claude Code. Extra `:BL` arguments are appended.
   cmd = { 'claude' },
   --- Keep Claude out of fullscreen mode so the whole conversation lands in the buffer
   --- (sets CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1). With `false`, the buffer only

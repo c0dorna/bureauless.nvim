@@ -15,17 +15,17 @@
 -- becomes the editable region, exactly like the prompt box. Anywhere else in a dialog each
 -- key goes to Claude instead of the buffer. The mode is the user's: it never changes
 -- because of something Claude shows.
-local config = require('neo-claude.config')
-local vterm = require('neo-claude.vterm')
-local input = require('neo-claude.input')
-local keys = require('neo-claude.keys')
-local highlight = require('neo-claude.highlight')
+local config = require('bureauless.config')
+local vterm = require('bureauless.vterm')
+local input = require('bureauless.input')
+local keys = require('bureauless.keys')
+local highlight = require('bureauless.highlight')
 
 local api, uv = vim.api, vim.uv
 local bit = require('bit')
-local ns_hl = api.nvim_create_namespace('neo-claude.hl')
-local ns_link = api.nvim_create_namespace('neo-claude.link')
-local ns_prefix = api.nvim_create_namespace('neo-claude.prefix')
+local ns_hl = api.nvim_create_namespace('bureauless.hl')
+local ns_link = api.nvim_create_namespace('bureauless.link')
+local ns_prefix = api.nvim_create_namespace('bureauless.prefix')
 
 local PREFIX_COLS = 2
 -- How long after the last keystroke Claude's screen is compared with the buffer, how long
@@ -75,7 +75,7 @@ end
 function M.open(args, prev)
   local err = vterm.check()
   if err then
-    vim.notify('neo-claude: ' .. err, vim.log.levels.ERROR)
+    vim.notify('bureauless: ' .. err, vim.log.levels.ERROR)
     return
   end
   local opts = config.options
@@ -86,7 +86,7 @@ function M.open(args, prev)
     waiting = {}, shadow = '', claude_cur = 0, lkl = 0, dirty_edit = false, args = args,
     sent = {}, extra_rows = 0,
   }, Session)
-  -- A known session id lets :NeoClaudeReload reopen the same conversation.
+  -- A known session id lets :Bureauless reload reopen the same conversation.
   if not vim.iter(args):any(function(a) return SESSION_FLAGS[a:match('^[^=]*')] end) then
     self.session_id = uuid()
     args = vim.list_extend({ '--session-id', self.session_id }, args)
@@ -101,12 +101,12 @@ function M.open(args, prev)
   -- receive the conversation.
   vim.b[self.buf].copilot_enabled = false
   vim.b[self.buf].airline_whitespace_checks = {} -- this is not a file to keep tidy
-  self:set_name('NeoClaude')
+  self:set_name('Bureauless')
   local win = api.nvim_get_current_win()
   self.prev = prev or api.nvim_win_get_buf(win)
   api.nvim_win_set_buf(win, self.buf)
   self:setup_window(win)
-  bo.filetype = 'neo-claude'
+  bo.filetype = 'bureauless'
 
   local rows, cols = self:size(win)
   self.vt = vterm.new({
@@ -121,8 +121,8 @@ function M.open(args, prev)
   local env = vim.tbl_extend('force', { TERM = 'xterm-256color', COLORTERM = 'truecolor',
     CLAUDE_CODE_NATIVE_CURSOR = '1' }, opts.env)
   if opts.editor and not opts.env.EDITOR and not opts.env.VISUAL then
-    env.EDITOR = require('neo-claude.editor').command()
-    env.VISUAL, env.NEO_CLAUDE_BUF = env.EDITOR, tostring(self.buf)
+    env.EDITOR = require('bureauless.editor').command()
+    env.VISUAL, env.BUREAULESS_BUF = env.EDITOR, tostring(self.buf)
   end
   -- Claude marks where each redraw starts and ends, but not inside tmux. It is not: its
   -- terminal is this plugin.
@@ -138,7 +138,7 @@ function M.open(args, prev)
     on_exit = function(_, code) vim.schedule(function() self:on_exit(code) end) end,
   })
   if not ok or chan <= 0 then
-    vim.notify('neo-claude: failed to start ' .. table.concat(cmd, ' '), vim.log.levels.ERROR)
+    vim.notify('bureauless: failed to start ' .. table.concat(cmd, ' '), vim.log.levels.ERROR)
     return
   end
   self.chan = chan
@@ -173,7 +173,7 @@ function Session:update_name()
   self.name = name
   vim.schedule(function()
     if self.destroyed or not api.nvim_buf_is_valid(self.buf) then return end
-    self:set_name(name == '' and 'NeoClaude' or 'NeoClaude | ' .. name)
+    self:set_name(name == '' and 'Bureauless' or 'Bureauless | ' .. name)
     if #api.nvim_list_uis() > 0 then vim.cmd.redrawstatus() end -- crashes without a screen
   end)
 end
@@ -984,11 +984,11 @@ end
 
 -- Without a text field there is nothing for the cursor to point at in insert mode. The
 -- option is global, so it is put back as soon as that ends or the buffer loses the focus.
-local HIDDEN = 'a:NeoClaudeHiddenCursor'
+local HIDDEN = 'a:BureaulessHiddenCursor'
 local shown_guicursor
 function hide_cursor(on)
   if on and not shown_guicursor then
-    api.nvim_set_hl(0, 'NeoClaudeHiddenCursor', { blend = 100, nocombine = true })
+    api.nvim_set_hl(0, 'BureaulessHiddenCursor', { blend = 100, nocombine = true })
     shown_guicursor = vim.go.guicursor
     vim.go.guicursor = HIDDEN
   elseif not on and shown_guicursor then
@@ -1283,7 +1283,7 @@ function Session:attach()
     on_detach = function() self:destroy() end,
   })
 
-  self.augroup = api.nvim_create_augroup('neo-claude.' .. self.buf, { clear = true })
+  self.augroup = api.nvim_create_augroup('bureauless.' .. self.buf, { clear = true })
   api.nvim_create_autocmd({ 'CursorMoved', 'CursorMovedI' }, {
     group = self.augroup, buffer = self.buf, callback = function() self:on_cursor() end,
   })
@@ -1380,7 +1380,7 @@ local function open_url(url)
   if url:find('^https?://') or url:find('^mailto:') then return vim.ui.open(url) end
   local path = url:match('^file://[^/]*(/.*)$')
   if not path then
-    return vim.notify('neo-claude: not opening ' .. url, vim.log.levels.WARN)
+    return vim.notify('bureauless: not opening ' .. url, vim.log.levels.WARN)
   end
   path = path:gsub('#.*$', ''):gsub('%%(%x%x)', function(h) return string.char(tonumber(h, 16)) end)
   if #api.nvim_tabpage_list_wins(0) > 1 then vim.cmd.wincmd('p') else vim.cmd.vsplit() end
@@ -1434,7 +1434,7 @@ function Session:dialog_keys(on)
     if bytes ~= interrupt and not self.imap_keys[lhs] then
       if on then
         vim.keymap.set('i', lhs, function() self:dialog_send(bytes, true) end,
-          { buffer = self.buf, nowait = true, desc = 'neo-claude dialog' })
+          { buffer = self.buf, nowait = true, desc = 'bureauless dialog' })
       else
         pcall(vim.keymap.del, 'i', lhs, { buffer = self.buf })
       end
@@ -1448,7 +1448,7 @@ function Session:dialog_keys(on)
         vim.keymap.set('i', lhs, function()
           if ch ~= 'n' and ch ~= 'p' then self:dialog_send(string.char(b), true) end
         end,
-          { buffer = self.buf, nowait = true, desc = 'neo-claude dialog' })
+          { buffer = self.buf, nowait = true, desc = 'bureauless dialog' })
       else
         pcall(vim.keymap.del, 'i', lhs, { buffer = self.buf })
       end
@@ -1502,12 +1502,12 @@ function Session:block_edits(on)
             if kind == 'char' then
               pcall(vim.fn.getcharstr)
             elseif kind == 'motion' then -- swallow the motion too, or `ciw` would run `i`
-              vim.go.operatorfunc = "v:lua.require'neo-claude.session'.ignore_motion"
+              vim.go.operatorfunc = "v:lua.require'bureauless.session'.ignore_motion"
               return 'g@'
             end
             return ''
           end, { buffer = self.buf, expr = true, nowait = not lhs:find('^g') and lhs ~= '<lt>',
-            desc = 'neo-claude: read-only' })
+            desc = 'bureauless: read-only' })
         end
       end
     end
@@ -1569,7 +1569,7 @@ end
 function Session:keymaps()
   local o = self.opts.keys
   local function map(mode, lhs, fn, expr)
-    vim.keymap.set(mode, lhs, fn, { buffer = self.buf, nowait = true, expr = expr, desc = 'neo-claude' })
+    vim.keymap.set(mode, lhs, fn, { buffer = self.buf, nowait = true, expr = expr, desc = 'bureauless' })
   end
   local function fallback(lhs) api.nvim_feedkeys(termcodes(lhs), 'ni', false) end
   local function at_start()

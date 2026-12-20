@@ -1,6 +1,6 @@
 -- Exercises Neovim's internal libvterm through FFI. A failure here usually means a
 -- Neovim release changed the emulator's internals.
-local vterm = require('neo-claude.vterm')
+local vterm = require('bureauless.vterm')
 
 return {
   ['ffi bindings match this nvim'] = function(t)

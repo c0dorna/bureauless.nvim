@@ -1,4 +1,4 @@
-local osc8 = require('neo-claude.osc8')
+local osc8 = require('bureauless.osc8')
 
 return {
   ['passes plain text through'] = function(t)

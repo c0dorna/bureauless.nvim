@@ -26,7 +26,7 @@ done
 ]]
 
 local function start(t)
-  t.eq(nil, require('neo-claude.vterm').check()) -- or the second Neovim would stop at an error prompt
+  t.eq(nil, require('bureauless.vterm').check()) -- or the second Neovim would stop at an error prompt
   local log = vim.fn.tempname()
   local ch = vim.fn.jobstart({ vim.v.progpath, '--embed', '--clean' }, { rpc = true })
   local e = { ch = ch }
@@ -51,8 +51,8 @@ local function start(t)
     vim.opt.rtp:prepend((...))
     vim.keymap.set('i', 'jk', '<Esc>')
     vim.o.timeoutlen = 200
-    require('neo-claude').setup({ cmd = { 'bash', '-c', (select(2, ...)) }, env = { LOG = (select(3, ...)) } })
-    S = require('neo-claude').open()
+    require('bureauless').setup({ cmd = { 'bash', '-c', (select(2, ...)) }, env = { LOG = (select(3, ...)) } })
+    S = require('bureauless').open()
   ]], root, SCRIPT, log)
   t.ok(vim.wait(5000, function() return e.lua('return S.region ~= nil') end, 20), 'no prompt box')
   return e
@@ -218,10 +218,10 @@ return {
     e.lua([[
       S.opts.on_close = function(win, empty) CLOSED = { win == vim.api.nvim_get_current_win(), empty } end
       BUF = S.buf
-      require('neo-claude').close()
+      require('bureauless').close()
     ]])
     t.eq({ true, true }, e.lua('return CLOSED'))
-    t.eq({ false, '', 0 }, e.lua('return { vim.api.nvim_buf_is_valid(BUF), vim.fn.bufname(), vim.tbl_count(require("neo-claude.session").by_buf) }'))
+    t.eq({ false, '', 0 }, e.lua('return { vim.api.nvim_buf_is_valid(BUF), vim.fn.bufname(), vim.tbl_count(require("bureauless.session").by_buf) }'))
     t.ok(vim.wait(4000, function() return vim.uv.kill(pid, 0) ~= 0 end, 20), 'Claude still runs')
     vim.wait(50)
     t.eq('n', e.mode())

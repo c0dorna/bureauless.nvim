@@ -23,8 +23,8 @@ sleep 30
 return {
   ['half-drawn frames never reach the buffer'] = function(t)
     vim.o.columns, vim.o.lines = 60, 20
-    require('neo-claude').setup({ cmd = { 'sh', '-c', SCRIPT, 'sh' } })
-    local s = require('neo-claude').open()
+    require('bureauless').setup({ cmd = { 'sh', '-c', SCRIPT, 'sh' } })
+    local s = require('bureauless').open()
     t.ok(vim.wait(3000, function() return s.region and s.shadow == 'draft' end, 10), 'no prompt box')
     api.nvim_win_set_cursor(0, { s.region.start + 1, 2 })
     local frames, last = 0, nil

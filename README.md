@@ -1,7 +1,7 @@
-# neo-claude
+# Bureauless
 
-[![tests](https://github.com/paulo-granthon/neo-claude/actions/workflows/tests.yml/badge.svg)](https://github.com/paulo-granthon/neo-claude/actions/workflows/tests.yml)
-[![claude-code compatibility](https://github.com/paulo-granthon/neo-claude/actions/workflows/compat.yml/badge.svg)](https://github.com/paulo-granthon/neo-claude/actions/workflows/compat.yml)
+[![tests](https://github.com/paulo-granthon/bureauless.nvim/actions/workflows/tests.yml/badge.svg)](https://github.com/paulo-granthon/bureauless.nvim/actions/workflows/tests.yml)
+[![claude-code compatibility](https://github.com/paulo-granthon/bureauless.nvim/actions/workflows/compat.yml/badge.svg)](https://github.com/paulo-granthon/bureauless.nvim/actions/workflows/compat.yml)
 
 Claude Code inside a regular Neovim buffer, not a terminal buffer.
 
@@ -24,12 +24,14 @@ Claude's own interface keeps running and keeps its own keys, but what you look a
 With lazy.nvim:
 
 ```lua
-{ 'paulo-granthon/neo-claude', cmd = 'NeoClaude', opts = {} }
+{ 'paulo-granthon/bureauless.nvim', cmd = { 'BL', 'Bureauless' }, opts = {} }
 ```
 
 ## Usage
 
-`:NeoClaude [args]` starts Claude Code in the current window. Arguments go to `claude`, e.g. `:NeoClaude --model haiku` or `:NeoClaude --resume`.
+`:BL` starts Claude Code in the current window. `:BL resume` and `:BL continue` start it with `--resume` or `--continue`, and any other arguments go to `claude` as they are, e.g. `:BL --model haiku`. `:BL close` ends it (see [Closing](#closing)).
+
+`:Bureauless` is for the plugin itself: `:Bureauless reload` (see [Working on the plugin](#working-on-the-plugin)).
 
 There are only Neovim's own modes. Normal mode moves around, insert mode talks to Claude:
 
@@ -39,7 +41,7 @@ There are only Neovim's own modes. Normal mode moves around, insert mode talks t
 | Question, permission prompt, menu | The same; nothing is picked by accident | Arrow keys pick an option, `<CR>` confirms |
 | ...with a text field in focus | The same, and the field can be edited like any text | Types into the field; `<Up>` and `<Down>` at its edges go to the other options |
 
-The buffer is named after the session, `NeoClaude | <session name>`, so the statusline shows it.
+The buffer is named after the session, `Bureauless | <session name>`, so the statusline shows it.
 
 The plugin never changes the mode: when Claude opens or closes a dialog, you stay in the one you are in.
 
@@ -72,9 +74,9 @@ Files that Claude hands to an editor (`/memory`, `/keybindings`) open in a split
 
 ## Closing
 
-Closing the window (`:q`) only hides the buffer, and Claude keeps running: `:b NeoClaude` brings it back. Quitting Neovim ends it, together with the reply and the commands it is running; `/resume` brings back the conversation, not those. So Neovim refuses `:qa` while Claude is replying, waits for permission or has something in the background, like it does for unsaved changes. `:qa!` quits anyway, and `guard_quit = false` turns this off.
+Closing the window (`:q`) only hides the buffer, and Claude keeps running: `:b Bureauless` brings it back. Quitting Neovim ends it, together with the reply and the commands it is running; `/resume` brings back the conversation, not those. So Neovim refuses `:qa` while Claude is replying, waits for permission or has something in the background, like it does for unsaved changes. `:qa!` quits anyway, and `guard_quit = false` turns this off.
 
-`:NeoClaudeClose` ends Claude, stops its background commands, removes the buffer and puts back the buffer the window showed before. `/exit` does the same, but Claude asks first when something still runs. The conversation is kept by Claude, for `/resume`. To do something else with the window, for example open the file explorer when there was nothing in it before:
+`:BL close` ends Claude, stops its background commands, removes the buffer and puts back the buffer the window showed before. `/exit` does the same, but Claude asks first when something still runs. The conversation is kept by Claude, for `/resume`. To do something else with the window, for example open the file explorer when there was nothing in it before:
 
 ```lua
 on_close = function(win, empty) if empty then vim.cmd.edit('.') end end
@@ -85,7 +87,7 @@ on_close = function(win, empty) if empty then vim.cmd.edit('.') end end
 Defaults:
 
 ```lua
-require('neo-claude').setup({
+require('bureauless').setup({
   cmd = { 'claude' },
   full_history = true,   -- keep the whole conversation in the buffer (see below)
   editor = true,         -- open files for $EDITOR in a split of this Neovim
@@ -147,7 +149,7 @@ The prompt box rows are replaced by the prompt text, one buffer line per prompt 
 
 ## Working on the plugin
 
-`:NeoClaudeReload` reloads the plugin's Lua code and restarts every open session on it, in the same window and on the same conversation (`claude --resume`). A reply in progress is cut off.
+`:Bureauless reload` reloads the plugin's Lua code and restarts every open session on it, in the same window and on the same conversation (`claude --resume`). A reply in progress is cut off.
 
 ## Tests
 

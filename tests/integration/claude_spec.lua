@@ -17,13 +17,13 @@ local function claude_prompt()
   local vt = session.vt
   local texts = {}
   for r = 0, vt.rows - 1 do texts[r + 1] = vt:row(r).text end
-  local reg = require('neo-claude.input').find_region(texts, (vt:cursor()), vt.cols)
+  local reg = require('bureauless.input').find_region(texts, (vt:cursor()), vt.cols)
   if not reg then return nil end
   if reg.first == reg.last and vt:cell_dim(reg.first, 2) then return '' end
   local out = {}
   -- drop the 2-column prefix ("❯ " or "  ")
   for r = reg.first, reg.last do out[#out + 1] = vim.fn.strcharpart(texts[r + 1], 2) end
-  return (require('neo-claude.input').read_text(out, vt.cols - 2))
+  return (require('bureauless.input').read_text(out, vt.cols - 2))
 end
 
 local function wait_prompt(expected)
@@ -54,8 +54,8 @@ local function setup(t)
     'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_MODEL' }) do
     vim.env[k] = nil
   end
-  require('neo-claude').setup({ cmd = { 'claude', '--model', 'haiku', '--name', 'a title', '--permission-mode', 'default' }, env = fake.env() })
-  session = require('neo-claude').open()
+  require('bureauless').setup({ cmd = { 'claude', '--model', 'haiku', '--name', 'a title', '--permission-mode', 'default' }, env = fake.env() })
+  session = require('bureauless').open()
   t.ok(vim.wait(20000, function() return session.region ~= nil end, 100), 'prompt box never appeared')
   vim.wait(500)
 end
@@ -201,9 +201,9 @@ return {
   ['7f3 the buffer is named after the session'] = function(t)
     setup(t)
     local function name() return vim.fs.basename(api.nvim_buf_get_name(session.buf)) end
-    t.eq('NeoClaude | a title', name())
+    t.eq('Bureauless | a title', name())
     feed('i/rename b title<CR><Esc>')
-    t.ok(vim.wait(5000, function() return name() == 'NeoClaude | b title' end, 50), name())
+    t.ok(vim.wait(5000, function() return name() == 'Bureauless | b title' end, 50), name())
     for _, b in ipairs(api.nvim_list_bufs()) do
       t.ok(not api.nvim_buf_get_name(b):find('a title', 1, true), 'a buffer with the old name is left')
     end
@@ -347,10 +347,10 @@ return {
     setup(t)
     local lines = {}
     for i = 1, 30 do lines[i] = ('pasted line %02d'):format(i) end
-    _G.NEO_CLAUDE_PASTE = table.concat(lines, '\n')
+    _G.BUREAULESS_PASTE = table.concat(lines, '\n')
     fake.on('before \n\n<pasted_content', { { text = 'the paste arrived' } })
     feed('ibefore <Esc>', 800)
-    feed('A<Cmd>lua vim.api.nvim_paste(_G.NEO_CLAUDE_PASTE, true, -1)<CR><Esc>', 800)
+    feed('A<Cmd>lua vim.api.nvim_paste(_G.BUREAULESS_PASTE, true, -1)<CR><Esc>', 800)
     feed('A after<Esc>')
     local folded = 'before [Pasted text #1 +29 lines] after'
     t.eq(folded, wait_prompt(folded))
@@ -401,12 +401,12 @@ return {
     for i = 1, 60 do long[i] = ('word%d%s'):format(i, ('xyzabc'):sub(1, i % 6)) end
     local tall = {}
     for i = 1, 45 do tall[i] = ('- item %d'):format(i) end
-    _G.NEO_CLAUDE_PASTE = table.concat(tall, '\n')
+    _G.BUREAULESS_PASTE = table.concat(tall, '\n')
     for name, case in pairs({
       short = { 'CANCELME now' },
       wrapped = { 'CANCELME ' .. table.concat(long, ' ') },
       tall = { 'CANCELME\n' .. table.concat(tall, '\n') },
-      pasted = { 'CANCELME with ', '<Cmd>lua vim.api.nvim_paste(_G.NEO_CLAUDE_PASTE, true, -1)<CR>', ' after it' },
+      pasted = { 'CANCELME with ', '<Cmd>lua vim.api.nvim_paste(_G.BUREAULESS_PASTE, true, -1)<CR>', ' after it' },
     }) do
       for _, pause in ipairs({ 0, 120, 900 }) do -- before, around and after Claude puts it back
         local at = name .. ' ' .. pause
@@ -433,7 +433,7 @@ return {
         feed('A<CR><Esc>', 700)
         local sent = fake.prompts[#fake.prompts] or ''
         if name == 'pasted' then
-          t.ok(sent:find(_G.NEO_CLAUDE_PASTE, 1, true) and sent:find('CANCELME with ', 1, true) and sent:find(' after it and then more', 1, true),
+          t.ok(sent:find(_G.BUREAULESS_PASTE, 1, true) and sent:find('CANCELME with ', 1, true) and sent:find(' after it and then more', 1, true),
             at .. ': sent ' .. sent)
         else
           -- Claude may put a reminder of its own before it
@@ -492,7 +492,7 @@ return {
   end,
   ['8 links open with <CR>, and history is kept'] = function(t)
     setup(t)
-    local url = 'https://example.com/neo-claude-test'
+    local url = 'https://example.com/bureauless-test'
     fake.on('show the docs', { { text = '[the docs](' .. url .. ')' .. ('\n\nfiller'):rep(50), chunks = 80, pause = 50 } })
     feed('ishow the docs<CR><Esc>')
     -- typing while the answer comes in lands where it should
@@ -503,7 +503,7 @@ return {
     end
     t.eq(table.concat(typed, ' '), table.concat(session:region_lines(), '\n'))
     t.eq(table.concat(typed, ' '), wait_prompt(table.concat(typed, ' ')))
-    local ns = api.nvim_get_namespaces()['neo-claude.link']
+    local ns = api.nvim_get_namespaces()['bureauless.link']
     local mark
     t.ok(vim.wait(90000, function()
       for _, m in ipairs(api.nvim_buf_get_extmarks(session.buf, ns, 0, -1, { details = true })) do

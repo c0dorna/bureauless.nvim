@@ -61,7 +61,7 @@ size_t schar_get(char *buf_out, uint32_t sc);
 ]])
 
 local C = ffi.C
-local osc8 = require('neo-claude.osc8')
+local osc8 = require('bureauless.osc8')
 
 local VTERM_ATTR_URI, VTERM_VALUETYPE_INT = 13, 2
 local VTERM_PROP_CURSORVISIBLE, VTERM_PROP_TITLE = 1, 4
@@ -96,14 +96,14 @@ local function schar_str(sc)
   return ffi.string(schar_buf, C.schar_get(schar_buf, sc))
 end
 
---- @class neo-claude.VtermOpts
+--- @class bureauless.VtermOpts
 --- @field rows integer
 --- @field cols integer
 --- @field on_output? fun(s: string)
 --- @field on_scrollback? fun(line: table)
 --- @field on_clear? fun()
 
---- @param opts neo-claude.VtermOpts
+--- @param opts bureauless.VtermOpts
 function M.new(opts)
   local self = setmetatable({ rows = opts.rows, cols = opts.cols, urls = {}, url_ids = {}, lines = {} }, M)
   self.vt = ffi.gc(C.vterm_new(opts.rows, opts.cols), C.vterm_free)

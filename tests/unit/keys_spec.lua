@@ -1,4 +1,4 @@
-local keys = require('neo-claude.keys')
+local keys = require('bureauless.keys')
 
 return {
   ['plain and named keys'] = function(t)

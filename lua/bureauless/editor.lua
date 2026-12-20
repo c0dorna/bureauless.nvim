@@ -14,7 +14,7 @@ end
 
 --- Opens `file` in a split above the window of Claude's buffer. Returns the file's buffer.
 function M.open(claude, file)
-  local s = require('neo-claude.session').by_buf[claude]
+  local s = require('bureauless.session').by_buf[claude]
   if s and s:win() then vim.api.nvim_set_current_win(s:win()) end
   vim.cmd.stopinsert()
   vim.cmd('aboveleft split ' .. vim.fn.fnameescape(file))
@@ -27,15 +27,15 @@ function M.is_open(buf) return #vim.fn.win_findbuf(buf) > 0 end
 local function main(args)
   local ch = vim.fn.sockconnect('pipe', vim.env.NVIM or '', { rpc = true })
   local function ask(fn, ...)
-    return vim.rpcrequest(ch, 'nvim_exec_lua', ("return require('neo-claude.editor').%s(...)"):format(fn), { ... })
+    return vim.rpcrequest(ch, 'nvim_exec_lua', ("return require('bureauless.editor').%s(...)"):format(fn), { ... })
   end
-  local buf = ask('open', tonumber(vim.env.NEO_CLAUDE_BUF), vim.fn.fnamemodify(args[#args], ':p'))
+  local buf = ask('open', tonumber(vim.env.BUREAULESS_BUF), vim.fn.fnamemodify(args[#args], ':p'))
   repeat
     vim.uv.sleep(100)
     local ok, open = pcall(ask, 'is_open', buf)
   until not ok or not open
 end
 
-if _G.arg and _G.arg[0] and _G.arg[0]:find('neo%-claude/editor%.lua$') then main(_G.arg) end
+if _G.arg and _G.arg[0] and _G.arg[0]:find('bureauless/editor%.lua$') then main(_G.arg) end
 
 return M

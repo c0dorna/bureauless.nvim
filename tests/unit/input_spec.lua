@@ -1,4 +1,4 @@
-local input = require('neo-claude.input')
+local input = require('bureauless.input')
 local K = input.KEY
 
 --- Simulates Claude's prompt editing (verified behavior: arrows cross lines,

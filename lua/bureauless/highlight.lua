@@ -52,7 +52,7 @@ function M.group(a)
     a.strikethrough and 's' or '', a.dim and 'd' or '')
   local name = by_key[key]
   if not name then
-    name = 'NeoClaude' .. (#defs + 1)
+    name = 'Bureauless' .. (#defs + 1)
     by_key[key] = name
     defs[#defs + 1] = { name, a }
     define(name, a)
