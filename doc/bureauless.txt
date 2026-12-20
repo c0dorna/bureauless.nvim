@@ -1,0 +1,151 @@
+*bureauless.txt*  Claude Code without the terminal bureaucracy
+
+                                                                 *bureauless*
+Claude Code in a regular Neovim buffer, not a terminal buffer.
+
+An unofficial plugin, not affiliated with or endorsed by Anthropic. Claude
+and Claude Code are trademarks of Anthropic.
+
+==============================================================================
+CONTENTS                                                *bureauless-contents*
+
+  1. Introduction ............................ |bureauless-intro|
+  2. Requirements ............................ |bureauless-requirements|
+  3. Commands ................................ |bureauless-commands|
+  4. Modes and keys .......................... |bureauless-keys|
+  5. Closing ................................. |bureauless-closing|
+  6. Configuration ........................... |bureauless-config|
+  7. Limitations ............................. |bureauless-limitations|
+
+==============================================================================
+1. INTRODUCTION                                            *bureauless-intro*
+
+Claude's own interface keeps running and keeps its own keys, but what you
+look at is a normal buffer: every motion, search, visual mode, yank and
+register works on the whole conversation, and Claude's prompt box is just a
+few editable lines in it. Edits in those lines are sent to Claude as
+keystrokes. Claude's output goes through Neovim's own libvterm, which you
+never see, and is copied into the buffer with its colors and links.
+
+==============================================================================
+2. REQUIREMENTS                                     *bureauless-requirements*
+
+- Neovim 0.12 or 0.13, built with LuaJIT (the official builds are). Neovim
+  0.14 replaces the terminal library this plugin uses and is not supported
+  yet.
+- Claude Code installed as `claude` and logged in.
+
+`:checkhealth bureauless` checks both, and the tmux setting below.
+
+==============================================================================
+3. COMMANDS                                             *bureauless-commands*
+
+                                                                         *:BL*
+:BL [args]              Start Claude Code in the current window. Arguments
+                        go to `claude` as they are, e.g. `:BL --model haiku`.
+
+:BL resume              Start with `--resume`, to pick a conversation.
+
+:BL continue            Start with `--continue`, the last conversation.
+
+:BL close               End Claude, stop its background commands, remove
+                        the buffer and put back the buffer the window
+                        showed before. See |bureauless-closing|.
+
+                                                                 *:Bureauless*
+:Bureauless reload      Reload the plugin's Lua code and restart every open
+                        session on it, in the same window and on the same
+                        conversation. A reply in progress is cut off.
+
+:Bureauless health      Same as `:checkhealth bureauless`.
+
+The buffer is named after the session, `Bureauless | <session name>`, so the
+statusline shows it and `:b Bureauless` finds it.
+
+==============================================================================
+4. MODES AND KEYS                                           *bureauless-keys*
+
+There are only Neovim's own modes, and the plugin never changes the mode.
+Normal mode moves around the whole buffer and never answers a dialog by
+accident. Insert mode talks to Claude: it types the prompt, and in a
+question, permission prompt or menu the arrow keys pick an option and <CR>
+confirms.
+
+Normal mode ~
+  a A i I o O           Insert in the prompt box, from the last known
+                        position when the cursor is elsewhere.
+  <CR>                  Open the link under the cursor.
+  <C-c>                 Interrupt Claude, close a dialog.
+  <S-Tab> <M-p> <M-t>   Passed to Claude (mode cycle, model picker,
+                        thinking).
+
+Insert mode ~
+  <CR>                  Send the prompt, confirm in a dialog.
+  <C-j> <M-CR>          New line. <S-CR> and <C-CR> too where the terminal
+                        tells them apart from <CR>.
+  <Up> <Down>           Move in the prompt; on its first or last line,
+                        recall Claude's prompt history.
+  <C-c>                 Interrupt Claude, close a dialog.
+  <M-Del>               Delete to the end of the line.
+  <C-a> <C-e>           Start or end of the line.
+  <C-Left> <C-Right>    Move by word as Claude does.
+  <M-BS> <M-d>          Delete back to the start of the word, or to its end.
+  <Tab>                 Passed to Claude (completion).
+  <C-_> <C-S-->         Undo the last edit of the prompt.
+  <C-s>                 Put the draft aside, or bring it back.
+  <C-b>                 Move the running command or agent to the background.
+  <C-t>                 Show or hide Claude's task list.
+  <M-v>                 Paste an image from the clipboard.
+  <M-s>                 Send queued messages and the draft now.
+  <M-r>                 Search earlier prompts.
+
+When a dialog comes up while you are typing, it ignores your keys until you
+pause for a moment. Files that Claude hands to an editor (`/memory`,
+`/keybindings`) open in a split of this Neovim.
+
+==============================================================================
+5. CLOSING                                               *bureauless-closing*
+
+Closing the window (`:q`) only hides the buffer, and Claude keeps running.
+Quitting Neovim ends it, together with the reply and the commands it is
+running, so Neovim refuses `:qa` while Claude is replying, waits for
+permission or has something in the background. `:qa!` quits anyway.
+
+`:BL close` and `/exit` end the session. `on_close` decides what the window
+shows afterwards: >lua
+    on_close = function(win, empty) if empty then vim.cmd.edit('.') end end
+<
+
+==============================================================================
+6. CONFIGURATION                                          *bureauless-config*
+
+`require('bureauless').setup({ ... })` is only needed to change the defaults:
+>lua
+    require('bureauless').setup({
+      cmd = { 'claude' },    -- extra :BL arguments are appended
+      full_history = true,   -- keep the whole conversation in the buffer
+      editor = true,         -- open files for $EDITOR in a split
+      close_on_exit = true,  -- close the buffer after /exit
+      guard_quit = true,     -- no :qa while Claude works
+      on_close = nil,        -- function(win, empty)
+      env = {},              -- extra environment for Claude
+      keys = { ... },        -- see the README for the full table
+    })
+<
+Set any key to `false` to disable it. The full list of keys and their
+defaults is in `require('bureauless.config').defaults`.
+
+==============================================================================
+7. LIMITATIONS                                       *bureauless-limitations*
+
+- Relies on Neovim internals (libvterm symbols and struct layouts) and on an
+  undocumented Claude Code environment variable.
+- Neovim's undo is disabled in the buffer; <C-_> undoes prompt edits through
+  Claude.
+- Claude is started with an empty `TMUX` variable. Set
+  `env = { TMUX = vim.env.TMUX }` to pass it on.
+- A large paste becomes Claude's `[Pasted text #N]` placeholder, which acts as
+  one character, as in Claude.
+- History lines keep the width they had when they scrolled off.
+
+ vim:tw=78:ts=8:ft=help:norl:

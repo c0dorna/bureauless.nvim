@@ -43,7 +43,7 @@ vim.pack.add({ 'https://github.com/paulo-granthon/bureauless.nvim' })
 
 `:BL` starts Claude Code in the current window. `:BL resume` and `:BL continue` start it with `--resume` or `--continue`, and any other arguments go to `claude` as they are, e.g. `:BL --model haiku`. `:BL close` ends it (see [Closing](#closing)).
 
-`:Bureauless` is for the plugin itself: `:Bureauless reload` (see [Working on the plugin](#working-on-the-plugin)).
+`:Bureauless` is for the plugin itself: `:Bureauless health` runs `:checkhealth bureauless` (Neovim version, the terminal library, `claude`, tmux settings), and `:Bureauless reload` is for [working on the plugin](#working-on-the-plugin). `:help bureauless` has the reference.
 
 There are only Neovim's own modes. Normal mode moves around, insert mode talks to Claude:
 
