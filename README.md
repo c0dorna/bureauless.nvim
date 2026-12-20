@@ -1,9 +1,13 @@
 # Bureauless
 
+**Claude Code without the terminal bureaucracy.**
+
 [![tests](https://github.com/paulo-granthon/bureauless.nvim/actions/workflows/tests.yml/badge.svg)](https://github.com/paulo-granthon/bureauless.nvim/actions/workflows/tests.yml)
 [![claude-code compatibility](https://github.com/paulo-granthon/bureauless.nvim/actions/workflows/compat.yml/badge.svg)](https://github.com/paulo-granthon/bureauless.nvim/actions/workflows/compat.yml)
 
-Claude Code inside a regular Neovim buffer, not a terminal buffer.
+<sub>Claude Code in a regular Neovim buffer, not a terminal buffer.</sub>
+
+An unofficial plugin, not affiliated with or endorsed by Anthropic. Claude and Claude Code are trademarks of Anthropic.
 
 Claude's own interface keeps running and keeps its own keys, but what you look at is a normal buffer: every motion, search, visual mode, yank and register works on the whole conversation, and Claude's prompt box is just a few editable lines in it.
 
@@ -16,7 +20,7 @@ Claude's own interface keeps running and keeps its own keys, but what you look a
 
 ## Requirements
 
-- Neovim 0.12 or later, built with LuaJIT (the official builds are).
+- Neovim 0.12 or 0.13, built with LuaJIT (the official builds are). Neovim 0.14 replaces the terminal library this plugin uses and is not supported yet.
 - [Claude Code](https://code.claude.com) installed as `claude` and logged in.
 
 ## Install
@@ -26,6 +30,14 @@ With lazy.nvim:
 ```lua
 { 'paulo-granthon/bureauless.nvim', cmd = { 'BL', 'Bureauless' }, opts = {} }
 ```
+
+With Neovim's own `vim.pack`:
+
+```lua
+vim.pack.add({ 'https://github.com/paulo-granthon/bureauless.nvim' })
+```
+
+`require('bureauless').setup({ ... })` is only needed to change the defaults (see [Configuration](#configuration)).
 
 ## Usage
 
