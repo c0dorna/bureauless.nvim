@@ -26,6 +26,7 @@ end, {
 -- `:Bureauless` is about the plugin itself.
 local META = {
   reload = function() require('bureauless').reload() end,
+  health = function() vim.cmd.checkhealth('bureauless') end,
 }
 vim.api.nvim_create_user_command('Bureauless', function(cmd)
   local fn = META[cmd.fargs[1]]
