@@ -59,6 +59,11 @@ never see, and is copied into the buffer with its colors and links.
 
 :Bureauless health      Same as `:checkhealth bureauless`.
 
+:Bureauless debug       Save a report for a bug report: Claude's hidden
+                        screen, the plugin's state, the keys it sent and
+                        Claude's recent output, readable only by you. It
+                        holds conversation text; read it before sharing.
+
 The buffer is named after the session, `Bureauless | <session name>`, so the
 statusline shows it and `:b Bureauless` finds it.
 

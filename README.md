@@ -72,7 +72,7 @@ vim.pack.add({ 'https://github.com/paulo-granthon/bureauless.nvim' })
 
 `:BL` starts Claude Code in the current window. `:BL resume` and `:BL continue` start it with `--resume` or `--continue`, and any other arguments go to `claude` as they are, e.g. `:BL --model haiku`. `:BL close` ends it (see [Closing](#closing)).
 
-`:Bureauless` is for the plugin itself: `:Bureauless health` runs `:checkhealth bureauless` (Neovim version, the terminal library, `claude`, tmux settings), and `:Bureauless reload` is for [working on the plugin](#working-on-the-plugin). `:help bureauless` has the reference.
+`:Bureauless` is for the plugin itself: `:Bureauless health` runs `:checkhealth bureauless` (Neovim version, the terminal library, `claude`, tmux settings), `:Bureauless debug` saves a report for a bug report (see [Reporting a bug](#reporting-a-bug)), and `:Bureauless reload` is for [working on the plugin](#working-on-the-plugin). `:help bureauless` has the reference.
 
 There are only Neovim's own modes. Normal mode moves around, insert mode talks to Claude:
 
@@ -195,6 +195,10 @@ The prompt box rows are replaced by the prompt text, one buffer line per prompt 
 ## Working on the plugin
 
 `:Bureauless reload` reloads the plugin's Lua code and restarts every open session on it, in the same window and on the same conversation (`claude --resume`). A reply in progress is cut off.
+
+## Reporting a bug
+
+When the buffer and Claude disagree, run `:Bureauless debug` right away, before closing or reloading anything. It saves Claude's hidden screen, the plugin's state, the keys it sent and Claude's recent raw output to a file readable only by you, and prints its path. The file holds conversation text: read it before attaching it to an issue.
 
 ## Tests
 

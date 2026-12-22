@@ -343,8 +343,23 @@ end
 local FRAME_START, FRAME_END = '\27[?2026h', '\27[?2026l'
 local FRAME_MAX_MS = 200 -- a frame open for longer is shown as it is
 
+-- What `:Bureauless debug` keeps of the traffic: the last bytes of output and keys sent.
+local LOG_BYTES, LOG_KEYS = 200000, 300
+
+--- Remembers recent output for `:Bureauless debug`, dropping the oldest beyond LOG_BYTES.
+function Session:log_output(data)
+  local log = self.out_log or { size = 0 }
+  self.out_log = log
+  log[#log + 1] = data
+  log.size = log.size + #data
+  while log.size > LOG_BYTES and #log > 1 do
+    log.size = log.size - #table.remove(log, 1)
+  end
+end
+
 --- Passes output to the emulator, stopping after each finished frame to show it.
 function Session:feed(data)
+  self:log_output(data)
   data = (self.partial or '') .. data
   -- a marker cut in two by the read waits for its other half
   local cut = data:match('\27%[?%??2?0?2?6?$') or ''
@@ -1170,6 +1185,10 @@ end
 --- since, they are dropped, unless they are for `anywhere`.
 function Session:send(bytes, alone, anywhere)
   if bytes == '' or not self.chan or self.exited then return end
+  local keys_log = self.keys_log or {}
+  self.keys_log = keys_log
+  keys_log[#keys_log + 1] = ('%d %s %s'):format(uv.now(), alone and 'alone' or 'typed', vim.inspect(bytes))
+  if #keys_log > LOG_KEYS then table.remove(keys_log, 1) end
   local where = not anywhere and self.where or nil
   -- Keys sent alone (submit, interrupt, history) change Claude's prompt in ways the
   -- buffer's copy cannot predict; it is stale until the next read-back.
@@ -1597,6 +1616,40 @@ function Session:block_edits(on)
       end
     end
   end
+end
+
+--- A plain-text report of what the plugin sees and did, for bug reports: its state, Claude's
+--- hidden screen, the end of the buffer, the keys it sent and Claude's recent raw output.
+---@return string
+function Session:debug_report()
+  local out = { '== bureauless debug report', os.date('%Y-%m-%d %H:%M:%S'), 'nvim ' .. tostring(vim.version()), '' }
+  local function add(title, lines)
+    out[#out + 1] = '== ' .. title
+    vim.list_extend(out, lines)
+    out[#out + 1] = ''
+  end
+  local state = {}
+  for _, k in ipairs({ 'where', 'dialog', 'dialog_title', 'dialog_insert', 'own', 'guard', 'mute', 'hold', 'stale',
+    'dirty_edit', 'shadow', 'claude_cur', 'lkl', 'submitted', 'extra_rows', 'hist_n', 'exited', 'session_id' }) do
+    state[#state + 1] = ('%s = %s'):format(k, vim.inspect(self[k], { newline = ' ', indent = '' }))
+  end
+  local r = self.region
+  state[#state + 1] = 'region = ' .. (r and vim.inspect(r, { newline = ' ', indent = '' }) or 'nil')
+  state[#state + 1] = ('screen = %dx%d, cursor %s, cursor visible %s'):format(self.vt.rows, self.vt.cols,
+    vim.inspect({ self.vt:cursor() }), tostring(self.vt.cursor_visible))
+  state[#state + 1] = 'mode = ' .. api.nvim_get_mode().mode
+  add('state', state)
+  local screen = {}
+  for row = 0, self.vt.rows - 1 do screen[#screen + 1] = ('%3d|%s'):format(row, self.vt:row(row).text) end
+  add('screen', screen)
+  local valid = api.nvim_buf_is_valid(self.buf)
+  add('buffer (last 60 lines)', valid and api.nvim_buf_get_lines(self.buf, -61, -1, false) or {})
+  add('keys sent (oldest first)', self.keys_log or {})
+  local raw = table.concat(self.out_log or {})
+  add('output (last ' .. #raw .. ' bytes, escaped)', { (raw:gsub('[%z\1-\8\11-\31\127]', function(c)
+    return ('\\x%02x'):format(c:byte())
+  end)) })
+  return table.concat(out, '\n')
 end
 
 --- Sends a key of Claude's that works on the prompt, after what was typed before it.

@@ -105,6 +105,21 @@ return {
     e.screen('P')
     t.eq('i', e.mode(), 'not switched, so not switched back')
   end, { auto_insert = true }, { '--resume' }),
+  [':Bureauless debug writes a report of the screen, the state and recent traffic'] = with(function(t, e)
+    e.keys('ihi')
+    e.screen('X')
+    -- the path message is long enough to wait for a key, which would block the next request
+    e.lua("vim.notify = function() end; vim.env.XDG_STATE_HOME = vim.fn.tempname(); "
+      .. "vim.cmd.runtime('plugin/bureauless.lua'); vim.cmd('Bureauless debug')")
+    local path = e.lua("return vim.g.bureauless_last_debug")
+    t.ok(path and vim.fn.filereadable(path) == 1, 'no report: ' .. tostring(path))
+    local text = table.concat(vim.fn.readfile(path), '\n')
+    t.eq('rw-------', vim.fn.getfperm(path), 'only the owner may read it')
+    t.eq('rwx------', vim.fn.getfperm(vim.fn.fnamemodify(path, ':h')), 'nor list the folder')
+    for _, want in ipairs({ '== state', 'where = "dialog', '== screen', 'First?', '== buffer', '== keys sent', 'typed "hi"', '== output' }) do
+      t.ok(text:find(want, 1, true), 'missing ' .. want .. ' in\n' .. text:sub(1, 1500))
+    end
+  end),
   ['terminal mappings work in insert mode, plugin keys stay'] = with(function(t, e)
     e.lua([[
       vim.keymap.set('t', '<F12>', '<Cmd>let g:hit = get(g:, "hit", 0) + 1<CR>')

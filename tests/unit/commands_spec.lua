@@ -50,6 +50,7 @@ return {
       vim.list_extend({ 'BL' }, vim.fn.getcompletion('BL ', 'cmdline')))
     t.eq({ 'reload' }, vim.fn.getcompletion('Bureauless re', 'cmdline'))
     t.eq({ 'health' }, vim.fn.getcompletion('Bureauless he', 'cmdline'))
+    t.eq({ 'debug' }, vim.fn.getcompletion('Bureauless de', 'cmdline'))
     t.eq({}, vim.fn.getcompletion('BL resume ', 'cmdline'))
     teardown()
     t.eq({ { 'reload' } }, calls)
