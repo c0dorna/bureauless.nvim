@@ -5,7 +5,7 @@
 [![tests](https://github.com/paulo-granthon/bureauless.nvim/actions/workflows/tests.yml/badge.svg)](https://github.com/paulo-granthon/bureauless.nvim/actions/workflows/tests.yml)
 [![claude-code compatibility](https://github.com/paulo-granthon/bureauless.nvim/actions/workflows/compat.yml/badge.svg)](https://github.com/paulo-granthon/bureauless.nvim/actions/workflows/compat.yml)
 
-<sub>Claude Code in a regular Neovim buffer, not a terminal buffer.</sub>
+<sub>Claude Code in a dedicated Neovim buffer, not a terminal buffer.</sub>
 
 An unofficial plugin, not affiliated with or endorsed by Anthropic. Claude and Claude Code are trademarks of Anthropic.
 

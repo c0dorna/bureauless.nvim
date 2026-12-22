@@ -1,7 +1,7 @@
 *bureauless.txt*  Claude Code without the terminal bureaucracy
 
                                                                  *bureauless*
-Claude Code in a regular Neovim buffer, not a terminal buffer.
+Claude Code in a dedicated Neovim buffer, not a terminal buffer.
 
 An unofficial plugin, not affiliated with or endorsed by Anthropic. Claude
 and Claude Code are trademarks of Anthropic.
