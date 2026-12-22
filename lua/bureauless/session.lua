@@ -123,10 +123,17 @@ function M.open(args, prev)
     on_scrollback = function(line) self.pending_sb[#self.pending_sb + 1] = line end,
     on_clear = function() self.clear_hist, self.pending_sb = true, {} end,
     -- Without a clipboard tool Claude copies through the terminal: Neovim's clipboard takes it.
+    -- Control characters other than tab and newline are dropped, so a paste cannot carry
+    -- escapes, and each write is announced, so one nobody asked for does not go unnoticed.
     on_clipboard = function(b64)
       local ok, text = pcall(vim.base64.decode, b64)
       if not ok then return end
-      vim.schedule(function() pcall(vim.fn.setreg, vim.fn.has('clipboard') == 1 and '+' or '"', text) end)
+      text = text:gsub('\r\n', '\n'):gsub('[%z\1-\8\11-\31\127]', ''):gsub('\194[\128-\159]', '')
+      vim.schedule(function()
+        if pcall(vim.fn.setreg, vim.fn.has('clipboard') == 1 and '+' or '"', text) then
+          pcall(vim.notify, ('bureauless: Claude copied %d characters'):format(vim.fn.strchars(text)))
+        end
+      end)
     end,
   })
 

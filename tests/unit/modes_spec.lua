@@ -20,7 +20,7 @@ while IFS= read -rsn1 k; do
     Q) options 'Ask  Color   Pets\r\n Color?' ;; R) options 'Ask  Color ✔  Pets\r\n Pets?' ;;
     V) options 'Bash command\r\n ls' ;; W) options 'Bash command\r\n rm (all) 2' ;;
     T) panel "chat\r\n$rule\r\n  Settings  Usage  Stats" ;; U) panel 'tall page' ;;
-    J) printf '\033]52;c;%s\007' "$(printf 'copied\ntext' | base64)" ;;
+    J) printf '\033]52;c;%s\007' "$(printf 'copied\r\n\033[31mtext\t!' | base64)" ;;
     G) draw "chat\r\n❯ /background\r\n· Moving to the background…\r\nbackgrounded · 5792b7c5\r\n  claude attach 5792b7c5    open in this terminal\r\n  claude stop 5792b7c5      stop this session\r\n"; exit 0 ;;
     *) printf '%q\n' "$k" >> "$LOG" ;;
   esac
@@ -143,9 +143,11 @@ return {
     e.lua([[
       vim.g.clipboard = { name = 'test', copy = { ['+'] = function(lines) vim.g.copied = lines end, ['*'] = function() end },
         paste = { ['+'] = function() return {} end, ['*'] = function() return {} end } }
+      vim.notify = function(msg) vim.g.said = msg end
     ]])
     e.screen('J')
-    t.eq({ 'copied', 'text' }, e.lua('return vim.g.copied'))
+    t.eq({ 'copied', '[31mtext\t!' }, e.lua('return vim.g.copied'), 'control characters but tab and newline dropped')
+    t.eq('bureauless: Claude copied 17 characters', e.lua('return vim.g.said'))
   end),
   ['terminal mappings work in insert mode, plugin keys stay'] = with(function(t, e)
     e.lua([[
