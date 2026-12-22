@@ -13,7 +13,7 @@ options() { draw "chat\r\n$rule\r\n $1\r\n\r\n❯ 1. Yes\r\n  2. No\r\n\r\nEsc t
 search() { draw "chat\r\n$rule\r\n Search\r\n\r\n ⌕ \r\n\r\nEsc to cancel\033[5;4H\033[?25h"; }
 panel() { draw "$1\r\n\r\nfooter esc to close\033[1;3H\033[?25l"; }
 busy() { draw "chat\r\n$rule\r\n❯ \r\n$rule\r\n  mode · esc to interrupt\033[3;3H\033[?25h"; }
-prompt
+if [ "$0" = --resume ]; then options 'Resume?'; else prompt; fi # as `claude --resume`
 while IFS= read -rsn1 k; do
   case $k in
     P) prompt ;; N) busy ;; X) options 'First?' ;; Y) options 'Second?' ;; S) search ;;
@@ -25,7 +25,7 @@ while IFS= read -rsn1 k; do
 done
 ]]
 
-local function start(t)
+local function start(t, opts, args)
   t.eq(nil, require('bureauless.vterm').check()) -- or the second Neovim would stop at an error prompt
   local log = vim.fn.tempname()
   local ch = vim.fn.jobstart({ vim.v.progpath, '--embed', '--clean' }, { rpc = true })
@@ -51,23 +51,58 @@ local function start(t)
     vim.opt.rtp:prepend((...))
     vim.keymap.set('i', 'jk', '<Esc>')
     vim.o.timeoutlen = 200
-    require('bureauless').setup({ cmd = { 'bash', '-c', (select(2, ...)) }, env = { LOG = (select(3, ...)) } })
-    S = require('bureauless').open()
-  ]], root, SCRIPT, log)
-  t.ok(vim.wait(5000, function() return e.lua('return S.region ~= nil') end, 20), 'no prompt box')
+    local _, script, log, opts, args = ...
+    require('bureauless').setup(vim.tbl_extend('force',
+      { cmd = { 'bash', '-c', script }, env = { LOG = log }, auto_insert = false }, opts))
+    S = require('bureauless').open(args)
+  ]], root, SCRIPT, log, opts or vim.empty_dict(), args or {})
+  t.ok(vim.wait(5000, function() return e.lua('return S.region ~= nil or S.dialog') end, 20), 'no prompt box')
   return e
 end
 
-local function with(fn)
+local function with(fn, opts, args)
   return function(t)
-    local e = start(t)
+    local e = start(t, opts, args)
     local ok, err = xpcall(fn, debug.traceback, t, e)
     e.stop()
     if not ok then error(err, 0) end
   end
 end
 
+local function wait_mode(e, mode)
+  vim.wait(1000, function() return e.mode() == mode end, 20)
+  return e.mode()
+end
+
 return {
+  ['auto_insert: a dialog from Claude goes to insert mode, deaf for a moment'] = with(function(t, e)
+    e.screen('V')
+    t.eq('i', wait_mode(e, 'i'))
+    e.keys('1')
+    t.eq('', e.sent(), 'typed while the dialog came up')
+    vim.wait(1000)
+    e.keys('2')
+    t.eq('2', e.sent())
+    e.screen('P')
+    t.eq('n', wait_mode(e, 'n'), 'back when it closes')
+    e.screen('V')
+    t.eq('i', wait_mode(e, 'i'))
+    e.keys(':')
+    t.eq('c', wait_mode(e, 'c'), '":" still opens the command line')
+    e.keys('<Esc>')
+    t.eq('', e.sent())
+  end, { auto_insert = true }),
+  ['auto_insert: a picker asked for takes keys at once, insert mode stays insert'] = with(function(t, e)
+    t.eq('i', wait_mode(e, 'i'), 'the picker `--resume` opens with')
+    e.keys('2')
+    t.eq('2', e.sent())
+    e.screen('P')
+    t.eq('n', wait_mode(e, 'n'))
+    e.keys('i')
+    e.screen('V')
+    e.screen('P')
+    t.eq('i', e.mode(), 'not switched, so not switched back')
+  end, { auto_insert = true }, { '--resume' }),
   ['insert mode stays on when a dialog opens, changes and closes'] = with(function(t, e)
     e.keys('i')
     for _, screen in ipairs({ 'X', 'Y', 'S', 'X', 'P' }) do

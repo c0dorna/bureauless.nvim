@@ -20,6 +20,9 @@ M.defaults = {
   on_close = nil,
   --- Extra environment variables for the Claude process.
   env = {},
+  --- Go to insert mode when a dialog opens while in normal mode in Claude's window, and back
+  --- when it closes. A dialog Claude opens by itself ignores keys for a moment, except `:`.
+  auto_insert = true,
   keys = {
     --- Normal mode: open the link under the cursor, falling back to the key's default.
     open_link = '<CR>',

@@ -54,7 +54,9 @@ local function setup(t)
     'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_MODEL' }) do
     vim.env[k] = nil
   end
-  require('bureauless').setup({ cmd = { 'claude', '--model', 'haiku', '--name', 'a title', '--permission-mode', 'default' }, env = fake.env() })
+  require('bureauless').setup({ cmd = { 'claude', '--model', 'haiku', '--name', 'a title', '--permission-mode', 'default' }, env = fake.env(),
+    -- `nvim -l` never runs the insert mode it would switch to; the unit tests cover it
+    auto_insert = false })
   session = require('bureauless').open()
   t.ok(vim.wait(20000, function() return session.region ~= nil end, 100), 'prompt box never appeared')
   vim.wait(500)

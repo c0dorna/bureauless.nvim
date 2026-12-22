@@ -49,6 +49,9 @@ local DIALOG_MS = 150
 -- it came within OWN_MS of a /command. One without numbered options cannot be a permission
 -- prompt, and some take a while to open, so those get longer.
 local GUARD_MS, OWN_MS, OWN_PANEL_MS = 400, 1000, 5000
+-- After `auto_insert` switches to insert mode for a dialog Claude opened by itself, keys
+-- meant for normal mode must not answer it.
+local MUTE_MS = 1000
 local KEY_UP, KEY_DOWN = '\27[A', '\27[B'
 -- Flags that already pick which conversation Claude opens.
 local SESSION_FLAGS = { ['--resume'] = true, ['-r'] = true, ['--continue'] = true, ['-c'] = true,
@@ -91,6 +94,8 @@ function M.open(args, prev)
     self.session_id = uuid()
     args = vim.list_extend({ '--session-id', self.session_id }, args)
   end
+  -- `--resume` without an id opens a picker, asked for like a panel
+  self.expect_dialog = vim.iter(args):any(function(a) return a == '--resume' or a == '-r' end)
 
   self.buf = api.nvim_create_buf(true, true)
   M.by_buf[self.buf] = self
@@ -930,12 +935,14 @@ function Session:arrive(texts, inserting)
     if not head and (self.own or uv.now() - (self.command_at or -OWN_PANEL_MS) < OWN_PANEL_MS) then
       -- A panel the user opened stays one place, whatever page of it is shown.
       self.own, self.guard, self.command_at = true, nil, nil
+      if self.where ~= 'dialog' then self:dialog_opened(true) end
       self.where, self.dialog_title, self.searches = 'dialog', name, searches
       return
     end
     where = 'dialog ' .. (not searches and head or name)
   elseif where then
-    self.own = false
+    self.own, self.expect_dialog = false, nil
+    if self.where and self.where ~= 'prompt' then self:dialog_closed() end
   end
   self.searches = searches
   if not where or where == self.where then return end
@@ -943,13 +950,44 @@ function Session:arrive(texts, inserting)
   -- one set. Anything else may be a permission prompt that nobody has read yet.
   local expected = uv.now() - (self.command_at or -OWN_MS) < OWN_MS
     or name ~= nil and name == self.dialog_title and name:find('^ ?Ask ') ~= nil
+    or self.expect_dialog
   self.guard = name and inserting and not expected and uv.now() + GUARD_MS or nil
-  self.where, self.dialog_title, self.command_at = where, name, nil
+  if where ~= 'prompt' then self:dialog_opened(expected) end
+  self.where, self.dialog_title, self.command_at, self.expect_dialog = where, name, nil, nil
+end
+
+--- A dialog came up while in normal mode in Claude's window: answering it needs insert mode.
+--- One that Claude opened by itself ignores keys for a moment.
+function Session:dialog_opened(expected)
+  if not self.opts.auto_insert or self.auto_inserted then return end
+  local win = self:win()
+  if win ~= api.nvim_get_current_win() or api.nvim_get_mode().mode ~= 'n' then return end
+  self.auto_inserted = true
+  if not expected then self.mute = uv.now() + MUTE_MS end
+  vim.schedule(function()
+    if self.dialog and not self.region and api.nvim_get_current_buf() == self.buf
+      and api.nvim_get_mode().mode == 'n' then
+      self:enter_insert('i')
+    end
+  end)
+end
+
+--- Back from a dialog that `dialog_opened` went to insert mode for: back to normal mode.
+function Session:dialog_closed()
+  if not self.auto_inserted then return end
+  self.auto_inserted, self.mute = nil, nil
+  vim.schedule(function()
+    if api.nvim_get_current_buf() == self.buf and api.nvim_get_mode().mode:find('^i') then vim.cmd.stopinsert() end
+  end)
 end
 
 --- Whether a key typed into a dialog must be ignored, because the dialog came up in the
 --- middle of typing and the user has not paused since.
 function Session:guarded()
+  if self.mute and uv.now() < self.mute then
+    self:echo('New dialog: keys are ignored for a moment')
+    return true
+  end
   if not self.guard then return false end
   if uv.now() >= self.guard then
     self.guard = nil
@@ -1302,6 +1340,10 @@ function Session:attach()
       self:follow_cursor() -- a step made since the last character comes first
       local c = vim.v.char
       vim.v.char = ''
+      if c == ':' and self.mute and uv.now() < self.mute then
+        -- typed for normal mode, just as the dialog came up: still a command
+        return vim.schedule(function() vim.cmd.stopinsert(); api.nvim_feedkeys(':', 'n', false) end)
+      end
       self:type_later(function() self:dialog_send(c) end)
     end,
   })
@@ -1314,7 +1356,7 @@ function Session:attach()
         self:set_dialog_insert(false)
         self:update_modifiable()
       end
-      self.guard = nil
+      self.guard, self.auto_inserted, self.mute = nil, nil, nil
       hide_cursor(false)
     end,
   })
