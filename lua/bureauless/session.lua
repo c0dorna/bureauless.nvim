@@ -95,7 +95,10 @@ function M.open(args, prev)
     args = vim.list_extend({ '--session-id', self.session_id }, args)
   end
   -- `--resume` without an id opens a picker, asked for like a panel
-  self.expect_dialog = vim.iter(args):any(function(a) return a == '--resume' or a == '-r' end)
+  for i, a in ipairs(args) do
+    local picks = a == '--resume' or a == '-r'
+    if picks and (not args[i + 1] or args[i + 1]:find('^%-')) then self.expect_dialog = true end
+  end
 
   self.buf = api.nvim_create_buf(true, true)
   M.by_buf[self.buf] = self
@@ -985,6 +988,8 @@ end
 --- middle of typing and the user has not paused since.
 function Session:guarded()
   if self.mute and uv.now() < self.mute then
+    -- and after it, until a pause: keys still coming are not an answer either
+    self.guard = uv.now() + GUARD_MS
     self:echo('New dialog: keys are ignored for a moment')
     return true
   end

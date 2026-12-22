@@ -80,7 +80,9 @@ return {
     t.eq('i', wait_mode(e, 'i'))
     e.keys('1')
     t.eq('', e.sent(), 'typed while the dialog came up')
-    vim.wait(1000)
+    for _ = 1, 4 do e.keys('1', 300) end -- still typing as the moment ends
+    t.eq('', e.sent(), 'typed without a pause')
+    vim.wait(500)
     e.keys('2')
     t.eq('2', e.sent())
     e.screen('P')
