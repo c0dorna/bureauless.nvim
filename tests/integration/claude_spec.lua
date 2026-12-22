@@ -490,6 +490,26 @@ return {
     vim.cmd('wincmd j | close!')
     once('window made taller')
   end,
+  ['7u up and down in the prompt keep the column, wrapped lines too'] = function(t)
+    setup(t)
+    local long = ('wordy '):rep(40)
+    feed('i' .. long .. '<C-j>short<C-j>' .. long .. '<Esc>', 1500)
+    local first = session.region.start + 1
+    local function at() local c = api.nvim_win_get_cursor(0) return { c[1] - first, c[2] } end
+    api.nvim_win_set_cursor(0, { first, 150 }) -- past the wrap
+    feed('', 300)
+    for _, step in ipairs({ { 'j', { 1, 4 } }, { 'j', { 2, 150 } }, { 'k', { 1, 4 } }, { 'k', { 0, 150 } } }) do
+      feed(step[1], 300)
+      t.eq(step[2], at(), step[1])
+    end
+    feed('h', 300) -- a sideways move sets the column anew
+    feed('jj', 300)
+    t.eq({ 2, 149 }, at(), 'after h')
+    feed('cc<Esc>', 0)
+    local region = session.region
+    api.nvim_buf_set_lines(session.buf, region.start, region.start + region.count, false, { '' })
+    t.eq('', wait_prompt(''))
+  end,
   ['8 links open with <CR>, and history is kept'] = function(t)
     setup(t)
     local url = 'https://example.com/bureauless-test'

@@ -886,7 +886,15 @@ function Session:flush()
     elseif rel and self.region then
       local row = self.region.start + math.min(rel[1], self.region.count - 1)
       local len = #(api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or '')
-      pcall(api.nvim_win_set_cursor, win, { row + 1, math.min(rel[2], len) })
+      local pos, now = { row + 1, math.min(rel[2], len) }, api.nvim_win_get_cursor(win)
+      if pos[1] ~= now[1] or pos[2] ~= now[2] then
+        -- setting the cursor forgets the column that up and down aim for; keep it
+        api.nvim_win_call(win, function()
+          local want = vim.fn.winsaveview().curswant
+          pcall(api.nvim_win_set_cursor, win, pos)
+          vim.fn.winrestview({ curswant = want })
+        end)
+      end
     end
   end
   for _, w in ipairs(vim.fn.win_findbuf(buf)) do
