@@ -11,32 +11,41 @@ An unofficial plugin, not affiliated with or endorsed by Anthropic. Claude and C
 
 Claude's own interface keeps running and keeps its own keys, but what you look at is a normal buffer: every motion, search, visual mode, yank and register works on the whole conversation, and Claude's prompt box is just a few editable lines in it.
 
-<table>
-<tr>
-<td>Normal, insert, visual and visual-line modes behave as in any buffer. <code>jk</code>, <code>&lt;Esc&gt;</code> or whatever you use to leave insert mode works, because it is real insert mode.</td>
-<td><img src=".github/assets/modes.svg" width="360" alt="Prompt text with a visual selection, and the NORMAL, INSERT and VISUAL modes"></td>
-</tr>
-<tr>
-<td>The whole conversation lives in the buffer: <code>gg</code> goes to the start of the session, <code>/</code> searches all of it.</td>
-<td><img src=".github/assets/history.svg" width="360" alt="A search for a word across the conversation"></td>
-</tr>
-<tr>
-<td><code>a</code>, <code>A</code>, <code>i</code>, <code>I</code>, <code>o</code> and <code>O</code> from anywhere jump to the last position you had in the prompt box and act from there.</td>
-<td><img src=".github/assets/jump.svg" width="360" alt="The A key jumping from the conversation to the end of the prompt"></td>
-</tr>
-<tr>
-<td>Edits in the prompt box (<code>ciw</code>, <code>dd</code>, <code>&quot;ap</code>, <code>.</code>, macros...) are sent to Claude as keystrokes.</td>
-<td><img src=".github/assets/edits.svg" width="360" alt="ciw changing a word in the prompt, sent to Claude as only the keys for the difference"></td>
-</tr>
-<tr>
-<td><code>&lt;CR&gt;</code> on a link opens it, even when Claude shows only the label.</td>
-<td><img src=".github/assets/links.svg" width="360" alt="Enter on a link label opening its address"></td>
-</tr>
-<tr>
-<td>Claude's keys you choose (<code>&lt;S-Tab&gt;</code>, <code>&lt;M-p&gt;</code>, <code>&lt;M-t&gt;</code> by default) are passed straight through.</td>
-<td><img src=".github/assets/passthrough.svg" width="360" alt="Shift+Tab changing Claude&#x27;s mode from the buffer"></td>
-</tr>
-</table>
+<img align="left" width="200" src=".github/assets/modes.svg" alt="Prompt text with a word selected, and the NORMAL, INSERT and VISUAL modes">
+
+**Neovim's own modes.** Normal, insert, visual and visual-line modes behave as in any buffer. `jk`, `<Esc>` or whatever you use to leave insert mode works, because it is real insert mode. Normal mode moves around, insert mode talks to Claude.
+
+<br clear="left">
+
+<img align="left" width="200" src=".github/assets/history.svg" alt="A search for a word, found all through the conversation">
+
+**The whole conversation.** Everything Claude prints lands in the buffer and stays there: `gg` goes to the start of the session, `/` searches all of it, and yanks and registers work on any of it.
+
+<br clear="left">
+
+<img align="left" width="200" src=".github/assets/jump.svg" alt="The A key jumping from the conversation to the end of the prompt">
+
+**Back to the prompt from anywhere.** `a`, `A`, `i`, `I`, `o` and `O` jump to the last position you had in the prompt box and act from there, wherever the cursor is in the conversation.
+
+<br clear="left">
+
+<img align="left" width="200" src=".github/assets/edits.svg" alt="ciw changing a word in the prompt, sent to Claude as the keys for the difference">
+
+**Edits as keystrokes.** Edits in the prompt box (`ciw`, `dd`, `"ap`, `.`, macros...) are sent to Claude as keystrokes, only the difference.
+
+<br clear="left">
+
+<img align="left" width="200" src=".github/assets/links.svg" alt="Enter on a link label opening it in the browser">
+
+**Links.** `<CR>` on a link opens it, even when Claude shows only the label.
+
+<br clear="left">
+
+<img align="left" width="200" src=".github/assets/passthrough.svg" alt="Shift+Tab switching Claude's mode to accept edits">
+
+**Claude's own keys.** The ones you choose (`<S-Tab>`, `<M-p>`, `<M-t>` by default) are passed straight through: switch Claude's mode, pick a model or turn thinking on without leaving the buffer.
+
+<br clear="left">
 
 ## Requirements
 
