@@ -122,6 +122,12 @@ function M.open(args, prev)
     on_output = function(s) if self.chan then vim.fn.chansend(self.chan, s) end end,
     on_scrollback = function(line) self.pending_sb[#self.pending_sb + 1] = line end,
     on_clear = function() self.clear_hist, self.pending_sb = true, {} end,
+    -- Without a clipboard tool Claude copies through the terminal: Neovim's clipboard takes it.
+    on_clipboard = function(b64)
+      local ok, text = pcall(vim.base64.decode, b64)
+      if not ok then return end
+      vim.schedule(function() pcall(vim.fn.setreg, vim.fn.has('clipboard') == 1 and '+' or '"', text) end)
+    end,
   })
 
   -- The native cursor shows where Claude's text cursor is, and whether a text field has the

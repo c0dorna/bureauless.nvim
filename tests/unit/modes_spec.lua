@@ -3,7 +3,7 @@
 -- only a Neovim with a user interface stays in insert mode between keys.
 local root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h')
 
--- Keys P, N, X, Y, S, Q, R, V, W, T, U and G come from the test and change the screen; they are not recorded.
+-- Keys P, N, X, Y, S, Q, R, V, W, T, U, G and J come from the test and change the screen; they are not recorded.
 local SCRIPT = [[
 stty raw -echo
 rule=$(printf '─%.0s' $(seq 80))
@@ -20,6 +20,7 @@ while IFS= read -rsn1 k; do
     Q) options 'Ask  Color   Pets\r\n Color?' ;; R) options 'Ask  Color ✔  Pets\r\n Pets?' ;;
     V) options 'Bash command\r\n ls' ;; W) options 'Bash command\r\n rm (all) 2' ;;
     T) panel "chat\r\n$rule\r\n  Settings  Usage  Stats" ;; U) panel 'tall page' ;;
+    J) printf '\033]52;c;%s\007' "$(printf 'copied\ntext' | base64)" ;;
     G) draw "chat\r\n❯ /background\r\n· Moving to the background…\r\nbackgrounded · 5792b7c5\r\n  claude attach 5792b7c5    open in this terminal\r\n  claude stop 5792b7c5      stop this session\r\n"; exit 0 ;;
     *) printf '%q\n' "$k" >> "$LOG" ;;
   esac
@@ -137,6 +138,14 @@ return {
     e.keys('<CR>', 200)
     t.eq({ 'claude attach 5792b7c5' }, e.lua('return vim.g.copied'))
     t.eq(false, e.lua('return vim.api.nvim_buf_is_valid(...)', buf), 'still open')
+  end),
+  ['text Claude sends to the terminal clipboard (OSC 52) lands in the + register'] = with(function(t, e)
+    e.lua([[
+      vim.g.clipboard = { name = 'test', copy = { ['+'] = function(lines) vim.g.copied = lines end, ['*'] = function() end },
+        paste = { ['+'] = function() return {} end, ['*'] = function() return {} end } }
+    ]])
+    e.screen('J')
+    t.eq({ 'copied', 'text' }, e.lua('return vim.g.copied'))
   end),
   ['terminal mappings work in insert mode, plugin keys stay'] = with(function(t, e)
     e.lua([[

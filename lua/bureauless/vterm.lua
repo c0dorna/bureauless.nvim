@@ -61,7 +61,7 @@ size_t schar_get(char *buf_out, uint32_t sc);
 ]])
 
 local C = ffi.C
-local osc8 = require('bureauless.osc8')
+local osc = require('bureauless.osc')
 
 local VTERM_ATTR_URI, VTERM_VALUETYPE_INT = 13, 2
 local VTERM_PROP_CURSORVISIBLE, VTERM_PROP_TITLE = 1, 4
@@ -102,10 +102,12 @@ end
 --- @field on_output? fun(s: string)
 --- @field on_scrollback? fun(line: table)
 --- @field on_clear? fun()
+--- @field on_clipboard? fun(base64: string) text a program put on the clipboard (OSC 52)
 
 --- @param opts bureauless.VtermOpts
 function M.new(opts)
-  local self = setmetatable({ rows = opts.rows, cols = opts.cols, urls = {}, url_ids = {}, lines = {} }, M)
+  local self = setmetatable({ rows = opts.rows, cols = opts.cols, urls = {}, url_ids = {}, lines = {},
+    on_clipboard = opts.on_clipboard }, M)
   self.vt = ffi.gc(C.vterm_new(opts.rows, opts.cols), C.vterm_free)
   C.vterm_set_utf8(self.vt, 1)
   self.screen = C.vterm_obtain_screen(self.vt)
@@ -163,7 +165,7 @@ function M.new(opts)
     self.out_cb = ffi.cast('VTermOutputCallback*', function(s, len) opts.on_output(ffi.string(s, len)) end)
     C.vterm_output_set_callback(self.vt, self.out_cb, nil)
   end
-  self.splitter = osc8.new()
+  self.splitter = osc.new()
   return self
 end
 
@@ -194,14 +196,16 @@ local function seturl(self, url)
   C.vterm_state_set_penattr(self.state, VTERM_ATTR_URI, VTERM_VALUETYPE_INT, v)
 end
 
---- Feeds program output. OSC 8 is handled here because LuaJIT cannot receive
---- libvterm's by-value string fragments in a callback.
+--- Feeds program output. OSC 8 and OSC 52 are handled here because LuaJIT cannot
+--- receive libvterm's by-value string fragments in a callback.
 function M:write(data)
   for _, part in ipairs(self.splitter:feed(data)) do
     if part.text then
       C.vterm_input_write(self.vt, part.text, #part.text)
-    else
+    elseif part.url then
       seturl(self, part.url)
+    elseif self.on_clipboard then
+      self.on_clipboard(part.clip)
     end
   end
   C.vterm_screen_flush_damage(self.screen)
