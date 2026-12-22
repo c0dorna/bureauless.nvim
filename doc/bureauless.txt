@@ -65,11 +65,22 @@ statusline shows it and `:b Bureauless` finds it.
 ==============================================================================
 4. MODES AND KEYS                                           *bureauless-keys*
 
-There are only Neovim's own modes, and the plugin never changes the mode.
-Normal mode moves around the whole buffer and never answers a dialog by
-accident. Insert mode talks to Claude: it types the prompt, and in a
-question, permission prompt or menu the arrow keys pick an option and <CR>
-confirms.
+There are only Neovim's own modes. Normal mode moves around the whole buffer
+and never answers a dialog. Insert mode talks to Claude: it types the prompt,
+and in a question, permission prompt or menu the arrow keys pick an option
+and <CR> confirms.
+
+                                                     *bureauless-auto-insert*
+A dialog that opens while Claude's window is in normal mode switches it to
+insert mode, and back to normal mode when it closes. Dialogs you open
+yourself (a `/` command's panel, the picker of `:BL resume`) take keys at
+once; ones Claude opens by itself ignore keys for a second, except `:`.
+Set `auto_insert = false` to keep the mode as it is.
+
+                                                   *bureauless-terminal-maps*
+Mappings made for terminal mode also work in insert mode in this buffer, as
+they would in a terminal. `terminal_maps` takes `true`, `false` or a list of
+keys. Keys the plugin maps itself keep their meaning.
 
 Normal mode ~
   a A i I o O           Insert in the prompt box, from the last known
@@ -129,6 +140,8 @@ shows afterwards: >lua
       guard_quit = true,     -- no :qa while Claude works
       on_close = nil,        -- function(win, empty)
       env = {},              -- extra environment for Claude
+      auto_insert = true,    -- insert mode for dialogs, see above
+      terminal_maps = true,  -- true, false or a list of keys
       keys = { ... },        -- see the README for the full table
     })
 <

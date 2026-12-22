@@ -55,7 +55,9 @@ There are only Neovim's own modes. Normal mode moves around, insert mode talks t
 
 The buffer is named after the session, `Bureauless | <session name>`, so the statusline shows it.
 
-The plugin never changes the mode: when Claude opens or closes a dialog, you stay in the one you are in.
+When a dialog opens while you are in normal mode in Claude's window, you go to insert mode, where it takes keys, and back to normal mode when it closes (`auto_insert = false` turns this off). Dialogs you open yourself, like a `/` command's panel or the picker of `:BL resume`, take keys at once. Ones Claude opens by itself, such as permission prompts, ignore keys for a second, so a key meant for normal mode cannot answer them; `:` still opens the command line. In insert mode, a dialog that opens or closes leaves you there.
+
+Mappings you made for terminal mode work in insert mode here too, as in a terminal: a key that opens a floating terminal opens it from the prompt as well (`terminal_maps`).
 
 | Mode | Key | Action |
 |---|---|---|
@@ -107,6 +109,8 @@ require('bureauless').setup({
   guard_quit = true,     -- no `:qa` while Claude works
   on_close = nil,        -- function(win, empty), see "Closing"
   env = {},
+  auto_insert = true,    -- insert mode for dialogs opened in normal mode
+  terminal_maps = true,  -- terminal-mode mappings in insert mode: true, false or a list of keys
   keys = {
     open_link = '<CR>',
     submit = '<CR>',
