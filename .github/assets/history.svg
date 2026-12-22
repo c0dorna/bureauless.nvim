@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="92" viewBox="0 0 360 92" font-family="'JetBrains Mono','Fira Code',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13">
+<defs>
+<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#040a1c"/><stop offset="1" stop-color="#0b1c44"/></linearGradient>
+<linearGradient id="g1" x1="0" x2="1"><stop offset="0" stop-color="#2bffa0" stop-opacity="0"/><stop offset=".35" stop-color="#2bffa0"/><stop offset=".7" stop-color="#22d3c5"/><stop offset="1" stop-color="#7c5cff" stop-opacity=".2"/></linearGradient>
+<linearGradient id="g2" x1="0" x2="1"><stop offset="0" stop-color="#7c5cff" stop-opacity=".1"/><stop offset=".5" stop-color="#22d3c5"/><stop offset="1" stop-color="#2bffa0" stop-opacity="0"/></linearGradient>
+<filter id="blur" x="-20%" y="-200%" width="140%" height="500%"><feGaussianBlur stdDeviation="7"/></filter>
+<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<marker id="tip" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="#5dffb1"/></marker>
+<clipPath id="round"><rect width="360" height="92" rx="12"/></clipPath>
+</defs>
+<g clip-path="url(#round)">
+<rect width="360" height="92" fill="url(#sky)"/>
+<path d="M-20 28 C 80 6, 170 40, 380 20" stroke="url(#g1)" stroke-width="18" fill="none" opacity="0.55" filter="url(#blur)"/><path d="M-20 34 C 100 14, 220 52, 380 26" stroke="url(#g2)" stroke-width="18" fill="none" opacity="0.35" filter="url(#blur)"/><circle cx="302" cy="12" r="0.9" fill="#cfe8ff" opacity="0.7"/><circle cx="338" cy="30" r="0.6" fill="#cfe8ff" opacity="0.5"/><circle cx="250" cy="8" r="0.7" fill="#cfe8ff" opacity="0.6"/><circle cx="322" cy="64" r="0.5" fill="#cfe8ff" opacity="0.4"/><circle cx="190" cy="14" r="0.5" fill="#cfe8ff" opacity="0.45"/>
+<rect x=".5" y=".5" width="359" height="91" rx="12" fill="none" stroke="#5dffb1" stroke-opacity=".18"/>
+<text x="16.0" y="31" fill="#5dffb1" xml:space="preserve">●</text><text x="31.6" y="31" fill="#6c84b8" xml:space="preserve">Read lua/parser.lua</text><text x="16.0" y="53" fill="#5dffb1" xml:space="preserve">●</text><rect x="61.3" y="40" width="73.2" height="17" rx="3" fill="#5dffb1" fill-opacity="0.85"/><text x="31.6" y="53" fill="#d6ecff" xml:space="preserve">The </text><text x="62.8" y="53" fill="#061229" xml:space="preserve" font-weight="700">tokenizer</text><text x="140.8" y="53" fill="#d6ecff" xml:space="preserve">drops the last line.</text><text x="16.0" y="75" fill="#3fd8d0" xml:space="preserve">/tokenizer</text><rect x="94.0" y="63" width="7.8" height="16" fill="#5dffb1" filter="url(#glow)"/><text x="218.8" y="75" fill="#6c84b8" xml:space="preserve">gg  G  n  N</text>
+</g>
+</svg>
