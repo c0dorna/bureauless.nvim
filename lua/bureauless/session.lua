@@ -1348,7 +1348,10 @@ function Session:attach()
     end,
   })
   api.nvim_create_autocmd('InsertEnter', {
-    group = self.augroup, buffer = self.buf, callback = function() self:update_cursor_shape() end,
+    group = self.augroup, buffer = self.buf, callback = function()
+      self:update_cursor_shape()
+      self:terminal_maps()
+    end,
   })
   api.nvim_create_autocmd('InsertLeave', {
     group = self.augroup, buffer = self.buf, callback = function()
@@ -1435,6 +1438,33 @@ local function open_url(url)
   path = path:gsub('#.*$', ''):gsub('%%(%x%x)', function(h) return string.char(tonumber(h, 16)) end)
   if #api.nvim_tabpage_list_wins(0) > 1 then vim.cmd.wincmd('p') else vim.cmd.vsplit() end
   vim.cmd.edit(vim.fn.fnameescape(path))
+end
+
+--- One spelling for a key, whichever way it was written ("<f12>", "<F12>").
+local function key_id(lhs) return vim.fn.keytrans(api.nvim_replace_termcodes(lhs, true, true, true)) end
+
+--- Terminal-mode mappings, copied to insert mode for this buffer: Claude's prompt is where a
+--- terminal's input would be. Read again each time, for mappings made since.
+function Session:terminal_maps()
+  local want = self.opts.terminal_maps
+  for _, lhs in ipairs(self.tmaps or {}) do pcall(vim.keymap.del, 'i', lhs, { buffer = self.buf }) end
+  self.tmaps = {}
+  if not want then return end
+  local only = type(want) == 'table' and {} or nil
+  for _, k in ipairs(only and want or {}) do only[key_id(k)] = true end
+  local taken = {}
+  for _, m in ipairs(api.nvim_buf_get_keymap(self.buf, 'i')) do taken[key_id(m.lhs)] = true end
+  for _, m in ipairs(api.nvim_get_keymap('t')) do
+    local lhs = key_id(m.lhs)
+    if not taken[lhs] and (not only or only[lhs]) then
+      vim.keymap.set('i', m.lhs, m.callback or m.rhs or '', {
+        buffer = self.buf, remap = m.noremap ~= 1, expr = m.expr == 1, silent = m.silent == 1,
+        nowait = m.nowait == 1, replace_keycodes = m.replace_keycodes == 1,
+        desc = 'bureauless: terminal mapping' .. (m.desc and ': ' .. m.desc or ''),
+      })
+      self.tmaps[#self.tmaps + 1] = m.lhs
+    end
+  end
 end
 
 --- `a A i I o O`. In the prompt box from anywhere: jump to the last known position

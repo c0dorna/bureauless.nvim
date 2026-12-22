@@ -23,6 +23,10 @@ M.defaults = {
   --- Go to insert mode when a dialog opens while in normal mode in Claude's window, and back
   --- when it closes. A dialog Claude opens by itself ignores keys for a moment, except `:`.
   auto_insert = true,
+  --- Make terminal-mode mappings work in insert mode in Claude's buffer, as they would in a
+  --- terminal: `true` for all, a list of keys (`{ '<F12>' }`) for some, `false` for none.
+  --- Keys that the plugin maps itself keep their own meaning.
+  terminal_maps = true,
   keys = {
     --- Normal mode: open the link under the cursor, falling back to the key's default.
     open_link = '<CR>',

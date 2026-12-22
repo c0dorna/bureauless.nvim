@@ -103,6 +103,30 @@ return {
     e.screen('P')
     t.eq('i', e.mode(), 'not switched, so not switched back')
   end, { auto_insert = true }, { '--resume' }),
+  ['terminal mappings work in insert mode, plugin keys stay'] = with(function(t, e)
+    e.lua([[
+      vim.keymap.set('t', '<F12>', '<Cmd>let g:hit = get(g:, "hit", 0) + 1<CR>')
+      vim.keymap.set('t', '<C-c>', '<Cmd>let g:stolen = 1<CR>')
+    ]])
+    e.keys('iab<F12>')
+    vim.wait(300)
+    t.eq(1, e.lua('return vim.g.hit'))
+    t.eq(true, e.lua('return vim.g.stolen == nil'))
+    t.eq('ab', e.sent())
+    e.lua([[vim.keymap.set('t', '<F11>', '<Cmd>let g:late = 1<CR>')]])
+    e.keys('<Esc>a<F11>') -- made since the last insert
+    vim.wait(300)
+    t.eq(1, e.lua('return vim.g.late'))
+  end),
+  ['terminal mappings: only the listed ones'] = with(function(t, e)
+    e.lua([[
+      vim.keymap.set('t', '<F12>', '<Cmd>let g:hit = 1<CR>')
+      vim.keymap.set('t', '<F11>', '<Cmd>let g:other = 1<CR>')
+    ]])
+    e.keys('i<f12><F11>')
+    vim.wait(300)
+    t.eq({ 1, vim.NIL }, e.lua('return { vim.g.hit, vim.g.other or vim.NIL }'))
+  end, { terminal_maps = { '<f12>' } }),
   ['insert mode stays on when a dialog opens, changes and closes'] = with(function(t, e)
     e.keys('i')
     for _, screen in ipairs({ 'X', 'Y', 'S', 'X', 'P' }) do
