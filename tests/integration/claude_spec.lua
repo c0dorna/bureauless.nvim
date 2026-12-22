@@ -1,36 +1,9 @@
 -- Drives a real `claude` through the plugin. Needs Claude Code installed, but no login:
 -- it talks to a stand-in for the API that gives the answers written here.
 local api = vim.api
-local fake = dofile(vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2)) .. '/../fake_api.lua')
+local h = dofile(vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2)) .. '/../claude.lua')
+local fake, termcodes, feed, claude_prompt, wait_prompt = h.fake, h.termcodes, h.feed, h.claude_prompt, h.wait_prompt
 local session
-
-local function termcodes(s) return api.nvim_replace_termcodes(s, true, false, true) end
-local function feed(keys, pause)
-  api.nvim_feedkeys(termcodes(keys), 'mx', false)
-  -- `nvim -l` never reaches the main loop, where CursorMoved is normally fired.
-  api.nvim_exec_autocmds('CursorMoved', { buffer = session.buf })
-  vim.wait(pause or 400)
-end
-
---- Prompt text as Claude itself shows it on its screen.
-local function claude_prompt()
-  local vt = session.vt
-  local texts = {}
-  for r = 0, vt.rows - 1 do texts[r + 1] = vt:row(r).text end
-  local reg = require('bureauless.input').find_region(texts, (vt:cursor()), vt.cols)
-  if not reg then return nil end
-  if reg.first == reg.last and vt:cell_dim(reg.first, 2) then return '' end
-  local out = {}
-  -- drop the 2-column prefix ("❯ " or "  ")
-  for r = reg.first, reg.last do out[#out + 1] = vim.fn.strcharpart(texts[r + 1], 2) end
-  return (require('bureauless.input').read_text(out, vt.cols - 2))
-end
-
-local function wait_prompt(expected)
-  local got
-  vim.wait(5000, function() got = claude_prompt(); return got == expected end, 50)
-  return got
-end
 
 --- The same while the cursor is in a search line below the box.
 local function wait_prompt_text(expected)
@@ -47,19 +20,7 @@ end
 
 local function setup(t)
   if session then return end
-  if vim.fn.executable('claude') == 0 then t.skip('claude not installed') end
-  vim.o.columns, vim.o.lines = 120, 40
-  for _, k in ipairs({ 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID',
-    'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CODE_ENTRYPOINT',
-    'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_MODEL' }) do
-    vim.env[k] = nil
-  end
-  require('bureauless').setup({ cmd = { 'claude', '--model', 'haiku', '--name', 'a title', '--permission-mode', 'default' }, env = fake.env(),
-    -- `nvim -l` never runs the insert mode it would switch to; the unit tests cover it
-    auto_insert = false })
-  session = require('bureauless').open()
-  t.ok(vim.wait(20000, function() return session.region ~= nil end, 100), 'prompt box never appeared')
-  vim.wait(500)
+  session = h.start(t, { '--name', 'a title' })
 end
 
 return {
