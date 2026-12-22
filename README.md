@@ -125,6 +125,8 @@ Closing the window (`:q`) only hides the buffer, and Claude keeps running: `:b B
 on_close = function(win, empty) if empty then vim.cmd.edit('.') end end
 ```
 
+`/background` moves Claude out of Neovim, so the buffer closes too. What Claude printed about it stays in a small buffer: Enter copies `claude attach <id>` to the clipboard and closes it. `:BL attach <id>` brings the session back into a buffer.
+
 ## Configuration
 
 Defaults:

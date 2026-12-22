@@ -3,7 +3,7 @@
 -- only a Neovim with a user interface stays in insert mode between keys.
 local root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h')
 
--- Keys P, N, X, Y, S, Q, R, V, W, T and U come from the test and change the screen; they are not recorded.
+-- Keys P, N, X, Y, S, Q, R, V, W, T, U and G come from the test and change the screen; they are not recorded.
 local SCRIPT = [[
 stty raw -echo
 rule=$(printf '─%.0s' $(seq 80))
@@ -20,6 +20,7 @@ while IFS= read -rsn1 k; do
     Q) options 'Ask  Color   Pets\r\n Color?' ;; R) options 'Ask  Color ✔  Pets\r\n Pets?' ;;
     V) options 'Bash command\r\n ls' ;; W) options 'Bash command\r\n rm (all) 2' ;;
     T) panel "chat\r\n$rule\r\n  Settings  Usage  Stats" ;; U) panel 'tall page' ;;
+    G) draw "chat\r\n❯ /background\r\n· Moving to the background…\r\nbackgrounded · 5792b7c5\r\n  claude attach 5792b7c5    open in this terminal\r\n  claude stop 5792b7c5      stop this session\r\n"; exit 0 ;;
     *) printf '%q\n' "$k" >> "$LOG" ;;
   esac
 done
@@ -119,6 +120,23 @@ return {
     for _, want in ipairs({ '== state', 'where = "dialog', '== screen', 'First?', '== buffer', '== keys sent', 'typed "hi"', '== output' }) do
       t.ok(text:find(want, 1, true), 'missing ' .. want .. ' in\n' .. text:sub(1, 1500))
     end
+  end),
+  ['/background leaves its output in a buffer; Enter copies the attach command and closes it'] = with(function(t, e)
+    e.lua([[
+      vim.g.clipboard = { name = 'test', copy = { ['+'] = function(lines) vim.g.copied = lines end, ['*'] = function() end },
+        paste = { ['+'] = function() return {} end, ['*'] = function() return {} end } }
+      vim.notify = function() end
+    ]])
+    e.screen('G')
+    t.ok(vim.wait(3000, function() return e.lua('return not vim.api.nvim_buf_is_valid(S.buf)') end, 20), 'Claude\'s buffer stayed')
+    local lines = e.lua('return vim.api.nvim_buf_get_lines(0, 0, -1, false)')
+    t.eq({ '· Moving to the background…', 'backgrounded · 5792b7c5', '  claude attach 5792b7c5    open in this terminal',
+      '  claude stop 5792b7c5      stop this session', '', 'Enter: close and copy "claude attach 5792b7c5"' }, lines)
+    t.eq(false, e.lua('return vim.bo.modifiable'))
+    local buf = e.lua('return vim.api.nvim_get_current_buf()')
+    e.keys('<CR>', 200)
+    t.eq({ 'claude attach 5792b7c5' }, e.lua('return vim.g.copied'))
+    t.eq(false, e.lua('return vim.api.nvim_buf_is_valid(...)', buf), 'still open')
   end),
   ['terminal mappings work in insert mode, plugin keys stay'] = with(function(t, e)
     e.lua([[

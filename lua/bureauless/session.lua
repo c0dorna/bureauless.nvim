@@ -272,12 +272,42 @@ function Session:on_exit(code)
   self.exited = true
   if not api.nvim_buf_is_valid(self.buf) then return end
   self:flush()
+  if code == 0 and self.ready and self:show_background() then return end
   if code == 0 and self.opts.close_on_exit and self.ready then return self:close() end
   self.rendering = true
   vim.bo[self.buf].modifiable = true
   api.nvim_buf_set_lines(self.buf, -1, -1, false, { '', ('[claude exited with code %d]'):format(code) })
   vim.bo[self.buf].modifiable = false
   self.rendering = false
+end
+
+--- After `/background` Claude leaves its process and prints how to come back to it. That
+--- output replaces the buffer, in a plain one where Enter copies `claude attach <id>` to
+--- the clipboard and closes it. Returns false when the last screen is not that output.
+function Session:show_background()
+  local rows, first, id = {}, nil, nil
+  for r = 0, self.vt.rows - 1 do
+    rows[#rows + 1] = self.vt:row(r).text:gsub('%s+$', '')
+    first = first or (rows[#rows]:find('Moving to the background', 1, true) and #rows)
+    id = id or rows[#rows]:match('claude attach (%x+)')
+  end
+  if not (id and first) then return false end
+  while rows[#rows] == '' do rows[#rows] = nil end
+  local cmd = 'claude attach ' .. id
+  local lines = vim.list_extend(vim.list_slice(rows, first), { '', ('Enter: close and copy "%s"'):format(cmd) })
+  local buf, prev = api.nvim_create_buf(false, true), self.prev
+  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].modifiable, vim.bo[buf].bufhidden = false, 'wipe'
+  vim.keymap.set('n', '<CR>', function()
+    pcall(vim.fn.setreg, vim.fn.has('clipboard') == 1 and '+' or '"', cmd)
+    if not (prev and api.nvim_buf_is_valid(prev)) then prev = api.nvim_create_buf(true, false) end
+    for _, win in ipairs(vim.fn.win_findbuf(buf)) do api.nvim_win_set_buf(win, prev) end
+    pcall(api.nvim_buf_delete, buf, { force = true })
+    pcall(vim.notify, 'Copied: ' .. cmd)
+  end, { buffer = buf, desc = 'Close and copy ' .. cmd })
+  self.prev = buf -- close() puts it in every window that showed Claude
+  self:close()
+  return true
 end
 
 --- Arguments that start Claude on this session's current conversation: the one it
