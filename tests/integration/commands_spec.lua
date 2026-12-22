@@ -8,6 +8,8 @@ local fake, feed, shows, command = h.fake, h.feed, h.shows, h.command
 local session
 
 local function prepare(env)
+  -- no display: Claude copies through the terminal everywhere, never to the machine's clipboard
+  env.DISPLAY, env.WAYLAND_DISPLAY = '', ''
   local dir = env.CLAUDE_CONFIG_DIR
   vim.fn.mkdir(dir .. '/skills/greet', 'p')
   vim.fn.writefile({ '---', 'name: greet', 'description: Says hello in a friendly way', '---', 'Say hello.' },
@@ -74,9 +76,13 @@ return {
     t.ok(shows('echo 2', 8000), 'no answer' .. h.screen())
     command('copy')
     in_dialog(t, 'Copy response')
+    vim.g.clipboard = { name = 'test', copy = { ['+'] = function(lines) vim.g.copied = lines end, ['*'] = function() end },
+      paste = { ['+'] = function() return {} end, ['*'] = function() return {} end } }
     feed('i<Down><CR><Esc>')
     t.ok(vim.wait(5000, function() return session.region ~= nil and not session.dialog end, 50), 'the picker stayed')
-    t.ok(shows('Copied'), 'nothing copied' .. h.screen())
+    t.ok(shows("terminal's clipboard"), 'not copied through the terminal' .. h.screen())
+    t.ok(vim.wait(2000, function() return vim.g.copied ~= nil end, 20), 'the + register did not get it')
+    t.eq({ 'print(1)' }, vim.g.copied)
     t.eq('', h.wait_prompt(''))
   end,
   ['4 /tasks shows a command running in the background'] = function(t)
