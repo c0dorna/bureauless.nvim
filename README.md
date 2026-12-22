@@ -1,4 +1,4 @@
-# Bureauless
+# <img src=".github/assets/bureauless.png" height="120" align="center" alt=""> Bureauless
 
 **Claude Code without the terminal bureaucracy.**
 
