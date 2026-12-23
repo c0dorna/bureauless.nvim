@@ -98,4 +98,45 @@ return {
     t.eq('second', vt.title)
     vt:close()
   end,
+  ['a wide character that does not fit wraps whole'] = function(t)
+    local vt = vterm.new({ rows = 3, cols = 4 })
+    vt:write('abc界')
+    t.eq('abc', vt:row(0).text)
+    t.eq('界', vt:row(1).text)
+    t.eq({ 0, 0, 3 }, { vt:row(1).col_bytes[0], vt:row(1).col_bytes[1], vt:row(1).col_bytes[2] })
+    vt:close()
+  end,
+  ['the title comes in pieces across writes, with any text'] = function(t)
+    local vt = vterm.new({ rows = 2, cols = 20 })
+    vt:write('\27]0;Bur')
+    vt:write('eauless ✳\7')
+    t.eq('Bureauless ✳', vt.title)
+    vt:close()
+  end,
+  ['replies to queries go to on_output'] = function(t)
+    local out = {}
+    local vt = vterm.new({ rows = 4, cols = 20, on_output = function(s) out[#out + 1] = s end })
+    vt:write('ab\27[6n')
+    t.eq('\27[1;3R', table.concat(out))
+    vt:close()
+  end,
+  ['palette and rgb colors, and attributes'] = function(t)
+    local vt = vterm.new({ rows = 1, cols = 30 })
+    vt:write('\27[31ma\27[38;5;208mb\27[48;2;1;2;3mc\27[0;3;4;7;9md')
+    local by = {}
+    for _, run in ipairs(vt:row(0).runs) do by[vt:row(0).text:sub(run[1] + 1, run[2])] = run[3] end
+    t.eq(1, by.a.fg)
+    t.eq('#ff6600', by.b.fg) -- libvterm's palette, kept on every backend
+    t.eq('#010203', by.c.bg)
+    t.eq({ true, true, true, true }, { by.d.italic, by.d.underline, by.d.reverse, by.d.strikethrough })
+    vt:close()
+  end,
+  ['the cursor hides and shows'] = function(t)
+    local vt = vterm.new({ rows = 2, cols = 10 })
+    vt:write('\27[?25l')
+    t.eq(false, vt.cursor_visible)
+    vt:write('\27[?25h')
+    t.eq(true, vt.cursor_visible)
+    vt:close()
+  end,
 }

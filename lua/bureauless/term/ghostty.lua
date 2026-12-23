@@ -4,6 +4,7 @@
 -- describes its own types at run time (`ghostty_type_json`), so `M.check()` compares every
 -- struct declared here with it and refuses to run on a layout it does not match.
 local ffi = require('ffi')
+local bit = require('bit')
 
 local ok_cdef, cdef_err = pcall(ffi.cdef, [[
 typedef int32_t GhosttyResult;
@@ -123,8 +124,230 @@ function M.check(json)
   end
 end
 
-function M.new()
-  error('the libghostty-vt backend is not complete yet', 2)
+-- Enum constants come from the library's own description (see `consts`), these are #defines.
+local FLAG_BOLD, FLAG_ITALIC, FLAG_FAINT, FLAG_INVERSE, FLAG_STRIKE = 1, 2, 4, 16, 64
+local COLOR_NONE, COLOR_PALETTE = 0, 1
+local SCROLLBACK_LINES = 10000
+
+local K -- enum values by type and name, filled from the type description
+local function consts()
+  if K then return K end
+  local t, k = type_info().types, {}
+  for name, d in pairs(t) do if d.values then k[name:gsub('^Ghostty', '')] = d.values end end
+  K = k
+  return k
 end
+
+--- UTF-8 for one codepoint.
+local function utf8(cp)
+  if cp < 0x80 then return string.char(cp) end
+  if cp < 0x800 then return string.char(0xc0 + bit.rshift(cp, 6), 0x80 + bit.band(cp, 0x3f)) end
+  if cp < 0x10000 then
+    return string.char(0xe0 + bit.rshift(cp, 12), 0x80 + bit.band(bit.rshift(cp, 6), 0x3f), 0x80 + bit.band(cp, 0x3f))
+  end
+  return string.char(0xf0 + bit.rshift(cp, 18), 0x80 + bit.band(bit.rshift(cp, 12), 0x3f),
+    0x80 + bit.band(bit.rshift(cp, 6), 0x3f), 0x80 + bit.band(cp, 0x3f))
+end
+
+-- Colors 16 to 255 as libvterm computes them, so 0.14 shows what 0.12 and 0.13 show.
+local PALETTE = {}
+for i = 16, 231 do
+  local n = i - 16
+  PALETTE[i] = ('#%02x%02x%02x'):format(math.floor(n / 36) * 0x33, math.floor(n / 6) % 6 * 0x33, n % 6 * 0x33)
+end
+for i = 232, 254 do PALETTE[i] = ('#%02x%02x%02x'):format(11 * (i - 232), 11 * (i - 232), 11 * (i - 232)) end
+PALETTE[255] = '#ffffff'
+
+local function color(tag, value)
+  if tag == COLOR_NONE then return nil end
+  if tag == COLOR_PALETTE then return value.palette < 16 and value.palette or PALETTE[value.palette] end
+  return ('#%02x%02x%02x'):format(value.rgb.r, value.rgb.g, value.rgb.b)
+end
+
+local scratch = {
+  style = ffi.new('GhosttyStyle'), cell = ffi.new('GhosttyCell[1]'), u32 = ffi.new('uint32_t[1]'),
+  i32 = ffi.new('int32_t[1]'), u16 = ffi.new('uint16_t[1]'), u64 = ffi.new('uint64_t[1]'), bool = ffi.new('bool[1]'),
+  cps = ffi.new('uint32_t[32]'), graphemes = ffi.new('GhosttyCodepointBuffer'), str = ffi.new('GhosttyString'),
+  point = ffi.new('GhosttyPoint'), ref = ffi.new('GhosttyGridRef'), uri = ffi.new('uint8_t[4096]'),
+  written = ffi.new('size_t[1]'), rgb = ffi.new('GhosttyColorRgb'), u8 = ffi.new('uint8_t[1]'),
+}
+scratch.graphemes.ptr, scratch.graphemes.cap = scratch.cps, 32
+
+--- @param opts bureauless.VtermOpts
+function M.new(opts)
+  local k = consts()
+  local self = setmetatable({ rows = opts.rows, cols = opts.cols, lines = {}, dims = {}, cursor_visible = true,
+    on_clipboard = opts.on_clipboard, on_scrollback = opts.on_scrollback, on_clear = opts.on_clear,
+    cur = { 0, 0 } }, M)
+  local h = ffi.new('void*[1]')
+  assert(C.ghostty_terminal_new(nil, h, opts.cols, opts.rows) == 0, 'ghostty_terminal_new failed')
+  self.t = h[0]
+  assert(C.ghostty_render_state_new(nil, h) == 0)
+  self.state = h[0]
+  assert(C.ghostty_render_state_row_iterator_new(nil, h) == 0)
+  self.iter = ffi.new('void*[1]', h[0])
+  assert(C.ghostty_render_state_row_cells_new(nil, h) == 0)
+  self.cells = ffi.new('void*[1]', h[0])
+  local opt = k.TerminalOption
+  C.ghostty_terminal_set(self.t, opt.SCROLLBACK_MAX_LINES, ffi.new('uint64_t[1]', SCROLLBACK_LINES))
+  if opts.on_output then
+    self.out_cb = ffi.cast('GhosttyTerminalWritePtyFn', function(_, _, data, len)
+      opts.on_output(ffi.string(data, len))
+    end)
+    C.ghostty_terminal_set(self.t, opt.WRITE_PTY, self.out_cb)
+  end
+  self.title_cb = ffi.cast('GhosttyTerminalTitleChangedFn', function() self.title_changed = true end)
+  C.ghostty_terminal_set(self.t, opt.TITLE_CHANGED, self.title_cb)
+  self.colors = ffi.new('GhosttyRenderStateColors')
+  self.splitter = require('bureauless.osc').new({ links = false })
+  self:_update()
+  return self
+end
+
+function M:close()
+  if not self.t then return end
+  for _, cb in ipairs({ 'out_cb', 'title_cb' }) do if self[cb] then self[cb]:free(); self[cb] = nil end end
+  C.ghostty_render_state_row_cells_free(self.cells[0])
+  C.ghostty_render_state_row_iterator_free(self.iter[0])
+  C.ghostty_render_state_free(self.state)
+  C.ghostty_terminal_free(self.t)
+  self.t = nil
+end
+
+--- The URI of the link on viewport cell (x, y), or nil.
+function M:_uri(x, y)
+  local k = consts()
+  scratch.point.tag = k.PointTag.VIEWPORT
+  scratch.point.value.coordinate.x, scratch.point.value.coordinate.y = x, y
+  if C.ghostty_terminal_grid_ref(self.t, scratch.point, scratch.ref) ~= 0 then return nil end
+  if C.ghostty_grid_ref_hyperlink_uri(scratch.ref, scratch.uri, 4096, scratch.written) ~= 0 then return nil end
+  return ffi.string(scratch.uri, scratch.written[0])
+end
+
+--- Reads the row the iterator is on into a line table, and the dim flag of each column.
+function M:_read_current(y)
+  local k = consts()
+  local cd, wide = k.RenderStateRowCellsData, k.CellWide
+  C.ghostty_render_state_row_get(self.iter[0], k.RenderStateRowData.CELLS, self.cells)
+  local cells, dims, x = {}, {}, 0
+  while x < self.cols and C.ghostty_render_state_row_cells_next(self.cells[0]) do
+    C.ghostty_render_state_row_cells_get(self.cells[0], cd.RAW, scratch.cell)
+    C.ghostty_render_state_row_cells_get(self.cells[0], cd.STYLE, scratch.style)
+    C.ghostty_cell_get(scratch.cell[0], k.CellData.WIDE, scratch.i32)
+    local w = scratch.i32[0]
+    local text = ' '
+    if w ~= wide.SPACER_HEAD and w ~= wide.SPACER_TAIL then
+      C.ghostty_render_state_row_cells_get(self.cells[0], cd.GRAPHEMES_BUF, scratch.graphemes)
+      local n = tonumber(scratch.graphemes.len)
+      if n > 0 then
+        local parts = {}
+        for i = 0, math.min(n, 32) - 1 do parts[#parts + 1] = utf8(scratch.cps[i]) end
+        text = table.concat(parts)
+      end
+    end
+    local st = scratch.style
+    local flags = st.flags
+    local bg = color(st.bg_color.tag, st.bg_color.value)
+    if not bg then -- an erase with a background color leaves it in the cell, not the style
+      C.ghostty_cell_get(scratch.cell[0], k.CellData.CONTENT_TAG, scratch.i32)
+      local tag = scratch.i32[0]
+      if tag == k.CellContentTag.BG_COLOR_PALETTE then
+        C.ghostty_cell_get(scratch.cell[0], k.CellData.COLOR_PALETTE, scratch.u8)
+        bg = scratch.u8[0] < 16 and scratch.u8[0] or PALETTE[scratch.u8[0]]
+      elseif tag == k.CellContentTag.BG_COLOR_RGB then
+        C.ghostty_cell_get(scratch.cell[0], k.CellData.COLOR_RGB, scratch.rgb)
+        bg = ('#%02x%02x%02x'):format(scratch.rgb.r, scratch.rgb.g, scratch.rgb.b)
+      end
+    end
+    C.ghostty_cell_get(scratch.cell[0], k.CellData.HAS_HYPERLINK, scratch.bool)
+    local dim = bit.band(flags, FLAG_FAINT) ~= 0
+    cells[x + 1] = { text = text, width = w == wide.WIDE and 2 or 1, attrs = {
+      fg = color(st.fg_color.tag, st.fg_color.value),
+      bg = bg,
+      bold = bit.band(flags, FLAG_BOLD) ~= 0 or nil,
+      italic = bit.band(flags, FLAG_ITALIC) ~= 0 or nil,
+      underline = bit.band(bit.rshift(flags, 8), 7) ~= 0 or nil,
+      reverse = bit.band(flags, FLAG_INVERSE) ~= 0 or nil,
+      strikethrough = bit.band(flags, FLAG_STRIKE) ~= 0 or nil,
+      dim = dim or nil,
+      url = scratch.bool[0] and self:_uri(x, y) or nil,
+    } }
+    dims[x] = dim
+    x = x + 1
+  end
+  for i = x, self.cols - 1 do cells[i + 1] = { text = ' ', width = 1, attrs = {} } end
+  return require('bureauless.term.line').build(self.cols, function(i) return cells[i + 1] end), dims
+end
+
+--- Brings the render state up to date and reads the rows that changed.
+function M:_update()
+  local k = consts()
+  C.ghostty_render_state_update(self.state, self.t)
+  C.ghostty_render_state_get(self.state, k.RenderStateData.ROW_ITERATOR, self.iter)
+  local y, no = 0, ffi.new('bool[1]', false)
+  while C.ghostty_render_state_row_iterator_next(self.iter[0]) do
+    C.ghostty_render_state_row_get(self.iter[0], k.RenderStateRowData.DIRTY, scratch.bool)
+    if scratch.bool[0] or not self.lines[y] then
+      self.lines[y], self.dims[y] = self:_read_current(y)
+      C.ghostty_render_state_row_set(self.iter[0], k.RenderStateRowOption.DIRTY, no)
+    end
+    y = y + 1
+  end
+  scratch.i32[0] = k.RenderStateDirty.FALSE
+  C.ghostty_render_state_set(self.state, k.RenderStateOption.DIRTY, scratch.i32)
+  local td = k.TerminalData
+  C.ghostty_terminal_get(self.t, td.CURSOR_VISIBLE, scratch.bool)
+  self.cursor_visible = scratch.bool[0]
+  C.ghostty_terminal_get(self.t, td.CURSOR_Y, scratch.u16)
+  self.cur[1] = scratch.u16[0]
+  C.ghostty_terminal_get(self.t, td.CURSOR_X, scratch.u16)
+  self.cur[2] = scratch.u16[0]
+  if self.title_changed then
+    self.title_changed = false
+    if C.ghostty_terminal_get(self.t, td.TITLE, scratch.str) == 0 then
+      self.title = ffi.string(scratch.str.ptr, scratch.str.len)
+    end
+  end
+end
+
+--- Feeds program output. OSC 52 is taken out first so both backends treat it alike.
+function M:write(data)
+  for _, part in ipairs(self.splitter:feed(data)) do
+    if part.text then
+      C.ghostty_terminal_vt_write(self.t, part.text, #part.text)
+    elseif self.on_clipboard then
+      self.on_clipboard(part.clip)
+    end
+  end
+  self:_update()
+end
+
+function M:resize(rows, cols)
+  self.rows, self.cols = rows, cols
+  C.ghostty_terminal_resize(self.t, cols, rows, 1, 1)
+  self.lines, self.dims = {}, {}
+  self:_update()
+end
+
+-- These call C functions that call back into Lua, which LuaJIT does not support from
+-- compiled code. So they are only ever interpreted.
+for _, f in ipairs({ M.new, M.resize, M.write }) do jit.off(f, true) end
+
+--- Row r read afresh from the screen, bypassing the kept rows (for tests).
+function M:_read_row(r)
+  local k = consts()
+  C.ghostty_render_state_update(self.state, self.t)
+  C.ghostty_render_state_get(self.state, k.RenderStateData.ROW_ITERATOR, self.iter)
+  for _ = 0, r do C.ghostty_render_state_row_iterator_next(self.iter[0]) end
+  return (self:_read_current(r))
+end
+
+--- One screen row as a line table. The same table is returned until the row changes.
+function M:row(r) return self.lines[r] end
+
+function M:cell_dim(r, c) return (self.dims[r] or {})[c] == true end
+
+--- 0-based cursor row and column.
+function M:cursor() return self.cur[1], self.cur[2] end
 
 return M

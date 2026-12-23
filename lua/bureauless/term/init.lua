@@ -27,6 +27,10 @@ function M._select(candidates)
   }
 end
 
-return M._select({
-  { 'libvterm', function() return require('bureauless.term.libvterm') end },
-})
+local ffi = require('ffi')
+pcall(ffi.cdef, 'const char *ghostty_type_json(void);')
+local candidates = { { 'libvterm', function() return require('bureauless.term.libvterm') end } }
+if pcall(function() return ffi.C.ghostty_type_json end) then
+  table.insert(candidates, 1, { 'ghostty', function() return require('bureauless.term.ghostty') end })
+end
+return M._select(candidates)
