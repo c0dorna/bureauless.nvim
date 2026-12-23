@@ -802,43 +802,15 @@ function Session:flush()
   self.rendering = true
   vim.bo[buf].modifiable = true
 
-  if self.hist_damaged then
-    -- An edit that started in the prompt box reached the conversation: put it back.
-    self.hist_damaged = false
-    api.nvim_buf_set_lines(buf, 0, -1, false, vim.tbl_map(function(l) return l.text end, self.hist))
-    clear(buf, 0, -1)
-    for i, line in ipairs(self.hist) do self:paint(i - 1, line) end
-    self.live = {}
-  end
-  if self.clear_hist or #self.pending_sb > 0 then
-    -- After a clear Claude prints the conversation again. Lines that come out the same
-    -- are kept, so the window does not jump.
-    local keep, old_n = self.hist_n, self.hist_n
-    if self.clear_hist then
-      keep = 0
-      while self.hist[keep + 1] and self.pending_sb[keep + 1]
-          and self.hist[keep + 1].text == self.pending_sb[keep + 1].text do keep = keep + 1 end
-    end
-    local skip = self.clear_hist and keep or 0
-    local lines = {}
-    for i = keep + 1, old_n do self.hist[i] = nil end
-    for i = skip + 1, #self.pending_sb do
-      local line = self.pending_sb[i]
-      lines[#lines + 1] = line.text
-      self.hist[keep + #lines] = { text = line.text, runs = line.runs }
-    end
-    api.nvim_buf_set_lines(buf, keep, old_n, false, lines)
-    for i = 1, #lines do self:paint(keep + i - 1, self.hist[keep + i]) end
-    self.hist_n, self.pending_sb, self.clear_hist = keep + #lines, {}, false
-  end
+  self:apply_history()
 
   if self.grown then
-    if not self.clear_hist and self:drop_overlap(texts) or uv.now() - self.grown.at > REDRAW_MS then
+    if self:drop_overlap(texts) or uv.now() - self.grown.at > REDRAW_MS then
       self.grown = nil
     end
   end
   if self.shrunk then
-    if not self.clear_hist then self:fill_gap(texts) end
+    self:fill_gap(texts)
     if uv.now() - self.shrunk.at > REDRAW_MS then self.shrunk = nil end
   end
 
@@ -864,29 +836,7 @@ function Session:flush()
     live_row[r] = #live
     if reg and r == reg.first then
       region_start = #live
-      local first_row = rows[r + 1]
-      local pb = first_row.col_bytes[reg.prefix] or #first_row.text
-      local head, at = {}, 0
-      for _, run in ipairs(first_row.runs) do
-        if run[1] >= pb then break end
-        if run[1] > at then head[#head + 1] = { first_row.text:sub(at + 1, run[1]), 'Normal' } end
-        at = math.min(run[2], pb)
-        head[#head + 1] = { first_row.text:sub(run[1] + 1, at), highlight.group(run[3]) or 'Normal' }
-      end
-      if at < pb then head[#head + 1] = { first_row.text:sub(at + 1, pb), 'Normal' } end
-      local width = vim.fn.strdisplaywidth(first_row.text:sub(1, pb))
-      if width < reg.prefix then head[#head + 1] = { (' '):rep(reg.prefix - width), 'Normal' } end
-      local plines = vim.split(body, '\n', { plain = true })
-      region_count = #plines
-      local placeholder = reg.field and self.shadow == '' and vt:cell_dim(reg.first, reg.prefix)
-        and strip(first_row, reg.prefix) or nil
-      local command, hint = arg_hint(reg, first_row)
-      if hint and command:sub(pb + 1) == body then placeholder = hint end
-      for i, l in ipairs(plines) do
-        local prefix = i == 1 and head or { { (' '):rep(reg.prefix), 'Normal' } }
-        live[#live + 1] = { text = l, prefix = prefix, placeholder = placeholder,
-          sig = 'P' .. vim.inspect(prefix) .. (placeholder or '') .. '\0' .. l }
-      end
+      region_count = self:prompt_lines(live, reg, rows[r + 1], body)
       r = reg.last + 1
     else
       local line = rows[r + 1]
@@ -903,23 +853,7 @@ function Session:flush()
   end
 
   local h = self.hist_n
-  if #live == #self.live and api.nvim_buf_line_count(buf) == h + #live then
-    for i, line in ipairs(live) do
-      if line.sig ~= self.live[i].sig then
-        if api.nvim_buf_get_lines(buf, h + i - 1, h + i, false)[1] ~= line.text then
-          api.nvim_buf_set_lines(buf, h + i - 1, h + i, false, { line.text })
-        end
-        clear(buf, h + i - 1, h + i)
-        self:paint(h + i - 1, line)
-      end
-    end
-  else
-    local t = {}
-    for i, line in ipairs(live) do t[i] = line.text end
-    api.nvim_buf_set_lines(buf, h, -1, false, t)
-    clear(buf, h, -1)
-    for i, line in ipairs(live) do self:paint(h + i - 1, line) end
-  end
+  self:write_live(live)
   self.live = live
   self.region = region_start and { start = h + region_start, count = region_count,
     field = reg.field, key = reg.key, id = reg.id } or nil
@@ -980,6 +914,90 @@ function Session:flush()
   self:update_modifiable()
   self:update_cursor_shape()
   self.rendering = false
+end
+
+--- Brings the conversation history in the buffer up to date: puts it back after an edit
+--- reached it, then adds the lines that scrolled off (or, after a clear, the reprint).
+function Session:apply_history()
+  if self.hist_damaged then
+    -- An edit that started in the prompt box reached the conversation: put it back.
+    self.hist_damaged = false
+    api.nvim_buf_set_lines(self.buf, 0, -1, false, vim.tbl_map(function(l) return l.text end, self.hist))
+    clear(self.buf, 0, -1)
+    for i, line in ipairs(self.hist) do self:paint(i - 1, line) end
+    self.live = {}
+  end
+  if self.clear_hist or #self.pending_sb > 0 then
+    -- After a clear Claude prints the conversation again. Lines that come out the same
+    -- are kept, so the window does not jump.
+    local keep, old_n = self.hist_n, self.hist_n
+    if self.clear_hist then
+      keep = 0
+      while self.hist[keep + 1] and self.pending_sb[keep + 1]
+          and self.hist[keep + 1].text == self.pending_sb[keep + 1].text do keep = keep + 1 end
+    end
+    local skip = self.clear_hist and keep or 0
+    local lines = {}
+    for i = keep + 1, old_n do self.hist[i] = nil end
+    for i = skip + 1, #self.pending_sb do
+      local line = self.pending_sb[i]
+      lines[#lines + 1] = line.text
+      self.hist[keep + #lines] = { text = line.text, runs = line.runs }
+    end
+    api.nvim_buf_set_lines(self.buf, keep, old_n, false, lines)
+    for i = 1, #lines do self:paint(keep + i - 1, self.hist[keep + i]) end
+    self.hist_n, self.pending_sb, self.clear_hist = keep + #lines, {}, false
+  end
+end
+
+--- Appends the prompt box rows to `live`: the text of the first screen row up to the box, then
+--- one line per prompt line. Returns how many.
+function Session:prompt_lines(live, reg, first_row, body)
+  local pb = first_row.col_bytes[reg.prefix] or #first_row.text
+  local head, at = {}, 0
+  for _, run in ipairs(first_row.runs) do
+    if run[1] >= pb then break end
+    if run[1] > at then head[#head + 1] = { first_row.text:sub(at + 1, run[1]), 'Normal' } end
+    at = math.min(run[2], pb)
+    head[#head + 1] = { first_row.text:sub(run[1] + 1, at), highlight.group(run[3]) or 'Normal' }
+  end
+  if at < pb then head[#head + 1] = { first_row.text:sub(at + 1, pb), 'Normal' } end
+  local width = vim.fn.strdisplaywidth(first_row.text:sub(1, pb))
+  if width < reg.prefix then head[#head + 1] = { (' '):rep(reg.prefix - width), 'Normal' } end
+  local plines = vim.split(body, '\n', { plain = true })
+  local placeholder = reg.field and self.shadow == '' and self.vt:cell_dim(reg.first, reg.prefix)
+    and strip(first_row, reg.prefix) or nil
+  local command, hint = arg_hint(reg, first_row)
+  if hint and command:sub(pb + 1) == body then placeholder = hint end
+  for i, l in ipairs(plines) do
+    local prefix = i == 1 and head or { { (' '):rep(reg.prefix), 'Normal' } }
+    live[#live + 1] = { text = l, prefix = prefix, placeholder = placeholder,
+      sig = 'P' .. vim.inspect(prefix) .. (placeholder or '') .. '\0' .. l }
+  end
+  return #plines
+end
+
+--- Writes the screen part of the buffer below the history, only the lines that changed when
+--- the shape is the same.
+function Session:write_live(live)
+  local h = self.hist_n
+  if #live == #self.live and api.nvim_buf_line_count(self.buf) == h + #live then
+    for i, line in ipairs(live) do
+      if line.sig ~= self.live[i].sig then
+        if api.nvim_buf_get_lines(self.buf, h + i - 1, h + i, false)[1] ~= line.text then
+          api.nvim_buf_set_lines(self.buf, h + i - 1, h + i, false, { line.text })
+        end
+        clear(self.buf, h + i - 1, h + i)
+        self:paint(h + i - 1, line)
+      end
+    end
+  else
+    local t = {}
+    for i, line in ipairs(live) do t[i] = line.text end
+    api.nvim_buf_set_lines(self.buf, h, -1, false, t)
+    clear(self.buf, h, -1)
+    for i, line in ipairs(live) do self:paint(h + i - 1, line) end
+  end
 end
 
 --- Notes where keys typed from now on will go: the prompt box or a certain dialog. Titles
