@@ -441,7 +441,9 @@ return {
         local key = l:match('^  (row %d+)%s*$') or l:match('^(row %d+)$') or l:match('^❯ (message %d)%s*$')
         if key then seen[key] = (seen[key] or 0) + 1 end
       end
-      for i = 1, 50 do t.eq(1, seen['row ' .. i], what .. ', row ' .. i) end
+      -- the whole buffer on failure: this has failed only on CI, now and then
+      local dump = '\n' .. table.concat(api.nvim_buf_get_lines(session.buf, 0, -1, false), '\n')
+      for i = 1, 50 do t.eq(1, seen['row ' .. i], what .. ', row ' .. i .. dump) end
       for i = 1, 4 do t.eq(1, seen['message ' .. i], what .. ', message ' .. i) end
     end
     once('typed')
