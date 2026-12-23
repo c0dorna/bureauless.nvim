@@ -157,6 +157,12 @@ the session back into a buffer.
 Set any key to `false` to disable it. The full list of keys and their
 defaults is in `require('bureauless.config').defaults`.
 
+                                                       *b:bureauless_job_pid*
+Each session buffer has `b:bureauless_job_pid`, the pid of the `claude`
+process it shows, for tools that look at what Neovim has open. It is cleared
+when Claude exits. `b:terminal_job_pid` is not set, since plugins take it to
+mean a real |:terminal|.
+
 ==============================================================================
 7. LIMITATIONS                                       *bureauless-limitations*
 

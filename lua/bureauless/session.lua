@@ -163,6 +163,9 @@ function M.open(args, prev)
     return
   end
   self.chan = chan
+  -- For other tools (activity loggers and the like): the pid of the Claude process this buffer
+  -- shows. Not `terminal_job_pid`, which plugins take to mean a real :terminal.
+  vim.b[self.buf].bureauless_job_pid = vim.fn.jobpid(chan)
 
   self:attach()
   self:keymaps()
@@ -284,6 +287,7 @@ end
 function Session:on_exit(code)
   self.exited = true
   if not api.nvim_buf_is_valid(self.buf) then return end
+  vim.b[self.buf].bureauless_job_pid = nil
   self:flush()
   if code == 0 and self.ready and self:show_background() then return end
   if code == 0 and self.opts.close_on_exit and self.ready then return self:close() end

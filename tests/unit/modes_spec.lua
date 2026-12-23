@@ -3,7 +3,7 @@
 -- only a Neovim with a user interface stays in insert mode between keys.
 local root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h')
 
--- Keys P, N, X, Y, S, Q, R, V, W, T, U, G and J come from the test and change the screen; they are not recorded.
+-- Keys P, N, X, Y, S, Q, R, V, W, T, U, G, J and K come from the test and change the screen; they are not recorded.
 local SCRIPT = [[
 stty raw -echo
 rule=$(printf '─%.0s' $(seq 80))
@@ -20,6 +20,7 @@ while IFS= read -rsn1 k; do
     Q) options 'Ask  Color   Pets\r\n Color?' ;; R) options 'Ask  Color ✔  Pets\r\n Pets?' ;;
     V) options 'Bash command\r\n ls' ;; W) options 'Bash command\r\n rm (all) 2' ;;
     T) panel "chat\r\n$rule\r\n  Settings  Usage  Stats" ;; U) panel 'tall page' ;;
+    K) exit 0 ;;
     J) printf '\033]52;c;%s\007' "$(printf 'copied\r\n\033[31mtext\t!' | base64)" ;;
     G) draw "chat\r\n❯ /background\r\n· Moving to the background…\r\nbackgrounded · 5792b7c5\r\n  claude attach 5792b7c5    open in this terminal\r\n  claude stop 5792b7c5      stop this session\r\n"; exit 0 ;;
     *) printf '%q\n' "$k" >> "$LOG" ;;
@@ -149,6 +150,15 @@ return {
     t.eq({ 'copied', '[31mtext\t!' }, e.lua('return vim.g.copied'), 'control characters but tab and newline dropped')
     t.eq('bureauless: Claude copied 17 characters', e.lua('return vim.g.said'))
   end),
+  ['the buffer names the pid of Claude while it runs'] = with(function(t, e)
+    local pid = e.lua('return vim.b[S.buf].bureauless_job_pid')
+    t.eq(e.lua('return vim.fn.jobpid(S.chan)'), pid)
+    t.eq('number', type(pid))
+    t.eq(true, e.lua('return vim.b[S.buf].terminal_job_pid == nil'), 'not taken for a real :terminal')
+    e.screen('K')
+    t.ok(vim.wait(3000, function() return e.lua('return S.exited') end, 20), 'did not exit')
+    t.eq(true, e.lua('return vim.b[S.buf].bureauless_job_pid == nil'), 'still set after exit')
+  end, { close_on_exit = false }),
   ['terminal mappings work in insert mode, plugin keys stay'] = with(function(t, e)
     e.lua([[
       vim.keymap.set('t', '<F12>', '<Cmd>let g:hit = get(g:, "hit", 0) + 1<CR>')
