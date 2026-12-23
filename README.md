@@ -185,7 +185,7 @@ The prompt box rows are replaced by the prompt text, one buffer line per prompt 
 
 `full_history = true` runs Claude with `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1`, which keeps it out of fullscreen mode so its output scrolls like a normal program's. With `false`, Claude runs fullscreen and the buffer only mirrors what is on screen.
 
-Each session buffer has `vim.b.bureauless_job_pid`, the pid of the `claude` process it shows, for tools that look at what Neovim has open (an activity logger, for example). It is cleared when Claude exits. `vim.b.terminal_job_pid` is not set, since plugins take it to mean a real `:terminal`.
+Each session buffer has `vim.b.bureauless_job_pid`, the pid of the `claude` process it shows, for tools that look at what Neovim has open. It is cleared when Claude exits. `vim.b.terminal_job_pid` is not set, since plugins take it to mean a real `:terminal`.
 
 ## Limitations
 

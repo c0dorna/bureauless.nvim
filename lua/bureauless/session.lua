@@ -163,8 +163,8 @@ function M.open(args, prev)
     return
   end
   self.chan = chan
-  -- For other tools (activity loggers and the like): the pid of the Claude process this buffer
-  -- shows. Not `terminal_job_pid`, which plugins take to mean a real :terminal.
+  -- The pid of the Claude process this buffer shows, for other tools. Not `terminal_job_pid`,
+  -- which plugins take to mean a real :terminal.
   vim.b[self.buf].bureauless_job_pid = vim.fn.jobpid(chan)
 
   self:attach()
