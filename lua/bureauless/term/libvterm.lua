@@ -60,6 +60,7 @@ size_t schar_get(char *buf_out, uint32_t sc);
 
 local C = ffi.C
 local osc = require('bureauless.osc')
+local line = require('bureauless.term.line')
 
 local VTERM_ATTR_URI, VTERM_VALUETYPE_INT = 13, 2
 local VTERM_PROP_CURSORVISIBLE, VTERM_PROP_TITLE = 1, 4
@@ -242,48 +243,15 @@ local function attr_key(self, cell)
   }
 end
 
-local function same_attrs(a, b)
-  return a.fg == b.fg and a.bg == b.bg and a.bold == b.bold and a.italic == b.italic
-    and a.underline == b.underline and a.reverse == b.reverse
-    and a.strikethrough == b.strikethrough and a.dim == b.dim and a.url == b.url
-end
+local scratch_out = {} -- reused for every cell: line.build reads it before asking for the next
 
---- Builds { text = string, runs = { {start_byte, end_byte, attrs}... }, cols = { byte offset per cell } }.
+--- A row of `ncols` cells (`get(i)` returns a VTermScreenCell) as a buffer line.
 function M:_cells_to_line(ncols, get)
-  local parts, runs, cur, nbytes = {}, {}, nil, 0
-  local col_bytes = {}
-  local i = 0
-  while i < ncols do
+  return line.build(ncols, function(i)
     local cell = get(i)
-    local ch = schar_str(cell.schar)
-    local attrs = attr_key(self, cell)
-    col_bytes[i] = nbytes
-    if cur and same_attrs(cur[3], attrs) then
-      cur[2] = nbytes + #ch
-    else
-      cur = { nbytes, nbytes + #ch, attrs }
-      runs[#runs + 1] = cur
-    end
-    parts[#parts + 1] = ch
-    nbytes = nbytes + #ch
-    local w = cell.width > 1 and cell.width or 1
-    for k = 1, w - 1 do col_bytes[i + k] = col_bytes[i] end
-    i = i + w
-  end
-  local text = table.concat(parts)
-  -- Drop trailing blanks so buffer lines are not padded to the width, unless they are
-  -- visibly styled (background, reverse video, underline).
-  local keep = #text:match('^(.-)%s*$')
-  for _, run in ipairs(runs) do
-    local a = run[3]
-    if a.bg or a.reverse or a.underline then keep = math.max(keep, run[2]) end
-  end
-  local clipped = {}
-  for _, run in ipairs(runs) do
-    if run[1] < keep then clipped[#clipped + 1] = { run[1], math.min(run[2], keep), run[3] } end
-  end
-  runs = clipped
-  return { text = text:sub(1, keep), runs = runs, col_bytes = col_bytes }
+    scratch_out.text, scratch_out.width, scratch_out.attrs = schar_str(cell.schar), cell.width, attr_key(self, cell)
+    return scratch_out
+  end)
 end
 
 --- One screen row as a line table (see `_cells_to_line`). The same table is returned until
