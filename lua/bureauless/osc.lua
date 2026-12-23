@@ -9,15 +9,16 @@ local LINK, CLIP = '\27]8;', '\27]52;'
 -- Clipboard writes carry whole answers in base64, so they may be much longer than links.
 local MAX = { [LINK] = 4096, [CLIP] = 16 * 1024 * 1024 }
 
-function M.new()
-  return setmetatable({ pending = '' }, M)
+--- @param opts? { links?: boolean } `links = false` leaves OSC 8 to the emulator
+function M.new(opts)
+  return setmetatable({ pending = '', links = not (opts and opts.links == false) }, M)
 end
 
 --- Length of the longest end of `data` that could start an introducer.
-local function partial(data, pos)
+local function partial(data, pos, links)
   for k = math.min(#CLIP - 1, #data - pos + 1), 1, -1 do
     local tail = data:sub(-k)
-    if tail == LINK:sub(1, k) or tail == CLIP:sub(1, k) then return k end
+    if (links and tail == LINK:sub(1, k)) or tail == CLIP:sub(1, k) then return k end
   end
   return 0
 end
@@ -30,10 +31,10 @@ function M:feed(data)
   self.pending = ''
   local out, pos = {}, 1
   while true do
-    local l, c = data:find(LINK, pos, true), data:find(CLIP, pos, true)
+    local l, c = self.links and data:find(LINK, pos, true), data:find(CLIP, pos, true)
     local s = l and (not c or l < c) and l or c
     if not s then
-      local hold = partial(data, pos)
+      local hold = partial(data, pos, self.links)
       if #data - hold >= pos then out[#out + 1] = { text = data:sub(pos, #data - hold) } end
       if hold > 0 then self.pending = data:sub(-hold) end
       return out

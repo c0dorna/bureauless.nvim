@@ -42,4 +42,7 @@ return {
     t.eq({}, s:feed('2;c;' .. big))
     t.eq({ { clip = big } }, s:feed('\7'))
   end,
+  ['links can be left in the stream for the emulator'] = function(t)
+    t.eq({ { text = 'a\27]8;;u\7b' }, { clip = 'eA==' } }, osc.new({ links = false }):feed('a\27]8;;u\7b\27]52;c;eA==\7'))
+  end,
 }
