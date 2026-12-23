@@ -6,17 +6,18 @@ function M.check()
   h.start('Neovim')
   local v = vim.version()
   local version = ('%d.%d.%d'):format(v.major, v.minor, v.patch)
-  if v.major == 0 and (v.minor == 12 or v.minor == 13) then
+  if v.major == 0 and v.minor >= 12 and v.minor <= 14 then
     h.ok('Neovim ' .. version)
   else
-    h.warn('Neovim ' .. version .. ' is not supported', 'Use Neovim 0.12 or 0.13')
+    h.warn('Neovim ' .. version .. ' is not supported', 'Use Neovim 0.12, 0.13 or 0.14')
   end
-  local ok, vterm = pcall(require, 'bureauless.term')
-  local err = not ok and tostring(vterm) or vterm.check()
+  local ok, term = pcall(require, 'bureauless.term')
+  local err = not ok and tostring(term) or term.check()
   if err then
-    h.error('Terminal emulator not usable: ' .. err, 'Use an official Neovim 0.12 or 0.13 build (LuaJIT, libvterm)')
+    h.error('Terminal emulator not usable: ' .. err, 'Use an official Neovim 0.12, 0.13 or 0.14 build (LuaJIT)')
   else
-    h.ok('Terminal emulator (libvterm through LuaJIT FFI)')
+    h.ok('Terminal emulator: ' .. term.version() .. ' through LuaJIT FFI')
+    for name, why in pairs(term.skipped or {}) do h.info(('Not used: %s (%s)'):format(name, why)) end
   end
 
   h.start('Claude Code')
