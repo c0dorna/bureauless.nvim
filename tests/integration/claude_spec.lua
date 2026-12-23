@@ -665,7 +665,7 @@ return {
     end
     open('usage', 'Settings')
     feed('i<Right><Esc>')
-    t.ok(shows('Sessions:'), 'no Stats tab')
+    t.ok(shows('Sessions:') or shows('No stats yet'), 'no Stats tab') -- empty from Claude Code 2.1.357
     feed('i<Left><Esc>')
     t.ok(shows('Estimated cost:'), 'not back on Usage')
     close()
