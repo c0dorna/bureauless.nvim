@@ -11,6 +11,8 @@ An unofficial plugin, not affiliated with or endorsed by Anthropic. Claude and C
 
 Claude's own interface keeps running and keeps its own keys, but what you look at is a normal buffer: every motion, search, visual mode, yank and register works on the whole conversation, and Claude's prompt box is just a few editable lines in it.
 
+![Typing a prompt, editing it with Vim motions, sending it, then searching the answer and yanking its code before typing a follow-up](.github/assets/demo.gif)
+
 <img align="left" width="200" src=".github/assets/modes.svg" alt="Prompt text with a word selected, and the NORMAL, INSERT and VISUAL modes">
 
 **Neovim's own modes.** Normal, insert, visual and visual-line modes behave as in any buffer. `jk`, `<Esc>` or whatever you use to leave insert mode works, because it is real insert mode. Normal mode moves around, insert mode talks to Claude.
