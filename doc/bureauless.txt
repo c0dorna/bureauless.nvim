@@ -24,15 +24,15 @@ Claude's own interface keeps running and keeps its own keys, but what you
 look at is a normal buffer: every motion, search, visual mode, yank and
 register works on the whole conversation, and Claude's prompt box is just a
 few editable lines in it. Edits in those lines are sent to Claude as
-keystrokes. Claude's output goes through Neovim's own libvterm, which you
-never see, and is copied into the buffer with its colors and links.
+keystrokes. Claude's output goes through Neovim's own terminal emulator
+(libvterm up to 0.13, libghostty-vt from 0.14), which you never see, and is
+copied into the buffer with its colors and links.
 
 ==============================================================================
 2. REQUIREMENTS                                     *bureauless-requirements*
 
-- Neovim 0.12 or 0.13, built with LuaJIT (the official builds are). Neovim
-  0.14 replaces the terminal library this plugin uses and is not supported
-  yet.
+- Neovim 0.12, 0.13 or 0.14 (nightly), built with LuaJIT (the official
+  builds are).
 - Claude Code installed as `claude` and logged in.
 
 `:checkhealth bureauless` checks both, and the tmux setting below.
@@ -160,7 +160,8 @@ defaults is in `require('bureauless.config').defaults`.
 ==============================================================================
 7. LIMITATIONS                                       *bureauless-limitations*
 
-- Relies on Neovim internals (libvterm symbols and struct layouts) and on an
+- Relies on Neovim internals (the terminal emulator's symbols and struct
+  layouts; libghostty-vt's are checked when the plugin loads) and on an
   undocumented Claude Code environment variable.
 - Neovim's undo is disabled in the buffer; <C-_> undoes prompt edits through
   Claude.

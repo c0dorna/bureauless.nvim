@@ -49,7 +49,7 @@ Claude's own interface keeps running and keeps its own keys, but what you look a
 
 ## Requirements
 
-- Neovim 0.12 or 0.13, built with LuaJIT (the official builds are). Neovim 0.14 replaces the terminal library this plugin uses and is not supported yet.
+- Neovim 0.12, 0.13 or 0.14 (nightly), built with LuaJIT (the official builds are).
 - [Claude Code](https://code.claude.com) installed as `claude` and logged in.
 
 ## Install
@@ -177,7 +177,7 @@ Set any key to `false` to disable it. Other keys that work as link openers if `<
 
 ## How it works
 
-The plugin starts `claude` itself and reads everything it prints. That output goes through a terminal emulator you never see: Neovim's own libvterm, the one behind `:terminal`, called through LuaJIT FFI. On every redraw (batched to about 60 per second, so Claude's animations stay smooth), the emulator's screen is copied into the buffer with its colors, and lines that scroll off the top are kept above it as the conversation history.
+The plugin starts `claude` itself and reads everything it prints. That output goes through a terminal emulator you never see: the one Neovim itself uses for `:terminal`, called through LuaJIT FFI (libvterm up to 0.13, libghostty-vt from 0.14). On every redraw (batched to about 60 per second, so Claude's animations stay smooth), the emulator's screen is copied into the buffer with its colors, and lines that scroll off the top are kept above it as the conversation history.
 
 Links are read from the output stream (OSC 8) before they reach the emulator, so each character of a link label knows its target. They become extmarks with a `url`, which is also what makes them clickable in terminals that support it.
 
@@ -187,7 +187,7 @@ The prompt box rows are replaced by the prompt text, one buffer line per prompt 
 
 ## Limitations
 
-- Relies on Neovim internals (libvterm symbols and struct layouts) and on an undocumented Claude Code environment variable. Both are covered by the test suite, which also runs on a schedule against the latest Claude Code.
+- Relies on Neovim internals (the terminal emulator's symbols and struct layouts; libghostty-vt's are checked against its own description when the plugin loads) and on an undocumented Claude Code environment variable. Both are covered by the test suite, which also runs on a schedule against the latest Claude Code.
 - Neovim's undo is disabled in the buffer. `<C-_>` in insert mode undoes edits of the prompt through Claude.
 - Claude is started with an empty `TMUX` variable, because it stops marking its redraws inside tmux. Set `env = { TMUX = vim.env.TMUX }` to pass it on.
 - Claude wraps long prompt lines itself. When it fills the prompt on its own with one from an earlier session, a wrapped line cannot always be told apart from a real line break, so the buffer may show a space where the prompt has a line break. Editing sends only the difference and leaves the rest as Claude has it.
