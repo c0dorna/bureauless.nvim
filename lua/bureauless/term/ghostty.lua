@@ -190,6 +190,8 @@ function M.new(opts)
   self.cells = ffi.new('void*[1]', h[0])
   local opt = k.TerminalOption
   C.ghostty_terminal_set(self.t, opt.SCROLLBACK_MAX_LINES, ffi.new('uint64_t[1]', SCROLLBACK_LINES))
+  -- like libvterm here: a taller screen does not take rows back from the history
+  C.ghostty_terminal_set(self.t, opt.RESIZE_PULL_SCROLLBACK, ffi.new('bool[1]', false))
   if opts.on_output then
     self.out_cb = ffi.cast('GhosttyTerminalWritePtyFn', function(_, _, data, len)
       opts.on_output(ffi.string(data, len))
@@ -207,6 +209,7 @@ end
 function M:close()
   if not self.t then return end
   for _, cb in ipairs({ 'out_cb', 'title_cb' }) do if self[cb] then self[cb]:free(); self[cb] = nil end end
+  if self.anchor then C.ghostty_tracked_grid_ref_free(self.anchor[0]); self.anchor = nil end
   C.ghostty_render_state_row_cells_free(self.cells[0])
   C.ghostty_render_state_row_iterator_free(self.iter[0])
   C.ghostty_render_state_free(self.state)
@@ -214,10 +217,10 @@ function M:close()
   self.t = nil
 end
 
---- The URI of the link on viewport cell (x, y), or nil.
-function M:_uri(x, y)
+--- The URI of the link on cell (x, y) of the viewport, or of the history, or nil.
+function M:_uri(x, y, viewport)
   local k = consts()
-  scratch.point.tag = k.PointTag.VIEWPORT
+  scratch.point.tag = viewport == false and k.PointTag.HISTORY or k.PointTag.VIEWPORT
   scratch.point.value.coordinate.x, scratch.point.value.coordinate.y = x, y
   if C.ghostty_terminal_grid_ref(self.t, scratch.point, scratch.ref) ~= 0 then return nil end
   if C.ghostty_grid_ref_hyperlink_uri(scratch.ref, scratch.uri, 4096, scratch.written) ~= 0 then return nil end
@@ -245,38 +248,120 @@ function M:_read_current(y)
         text = table.concat(parts)
       end
     end
-    local st = scratch.style
-    local flags = st.flags
-    local bg = color(st.bg_color.tag, st.bg_color.value)
-    if not bg then -- an erase with a background color leaves it in the cell, not the style
-      C.ghostty_cell_get(scratch.cell[0], k.CellData.CONTENT_TAG, scratch.i32)
-      local tag = scratch.i32[0]
-      if tag == k.CellContentTag.BG_COLOR_PALETTE then
-        C.ghostty_cell_get(scratch.cell[0], k.CellData.COLOR_PALETTE, scratch.u8)
-        bg = scratch.u8[0] < 16 and scratch.u8[0] or PALETTE[scratch.u8[0]]
-      elseif tag == k.CellContentTag.BG_COLOR_RGB then
-        C.ghostty_cell_get(scratch.cell[0], k.CellData.COLOR_RGB, scratch.rgb)
-        bg = ('#%02x%02x%02x'):format(scratch.rgb.r, scratch.rgb.g, scratch.rgb.b)
-      end
-    end
-    C.ghostty_cell_get(scratch.cell[0], k.CellData.HAS_HYPERLINK, scratch.bool)
-    local dim = bit.band(flags, FLAG_FAINT) ~= 0
-    cells[x + 1] = { text = text, width = w == wide.WIDE and 2 or 1, attrs = {
-      fg = color(st.fg_color.tag, st.fg_color.value),
-      bg = bg,
-      bold = bit.band(flags, FLAG_BOLD) ~= 0 or nil,
-      italic = bit.band(flags, FLAG_ITALIC) ~= 0 or nil,
-      underline = bit.band(bit.rshift(flags, 8), 7) ~= 0 or nil,
-      reverse = bit.band(flags, FLAG_INVERSE) ~= 0 or nil,
-      strikethrough = bit.band(flags, FLAG_STRIKE) ~= 0 or nil,
-      dim = dim or nil,
-      url = scratch.bool[0] and self:_uri(x, y) or nil,
-    } }
+    local cell, dim = self:_cell(text, w, x, y, scratch.cell[0], scratch.style, true)
+    cells[x + 1] = cell
     dims[x] = dim
     x = x + 1
   end
   for i = x, self.cols - 1 do cells[i + 1] = { text = ' ', width = 1, attrs = {} } end
   return require('bureauless.term.line').build(self.cols, function(i) return cells[i + 1] end), dims
+end
+
+--- One cell as line.build takes it, and whether it is dim. `viewport`: (x, y) is a viewport
+--- position (for its link), else a history one.
+function M:_cell(text, w, x, y, cellval, st, viewport)
+  local k = consts()
+  local wide = k.CellWide
+  local flags = st.flags
+  local bg = color(st.bg_color.tag, st.bg_color.value)
+  if not bg then -- an erase with a background color leaves it in the cell, not the style
+    C.ghostty_cell_get(cellval, k.CellData.CONTENT_TAG, scratch.i32)
+    local tag = scratch.i32[0]
+    if tag == k.CellContentTag.BG_COLOR_PALETTE then
+      C.ghostty_cell_get(cellval, k.CellData.COLOR_PALETTE, scratch.u8)
+      bg = scratch.u8[0] < 16 and scratch.u8[0] or PALETTE[scratch.u8[0]]
+    elseif tag == k.CellContentTag.BG_COLOR_RGB then
+      C.ghostty_cell_get(cellval, k.CellData.COLOR_RGB, scratch.rgb)
+      bg = ('#%02x%02x%02x'):format(scratch.rgb.r, scratch.rgb.g, scratch.rgb.b)
+    end
+  end
+  C.ghostty_cell_get(cellval, k.CellData.HAS_HYPERLINK, scratch.bool)
+  local dim = bit.band(flags, FLAG_FAINT) ~= 0
+  return { text = text, width = w == wide.WIDE and 2 or 1, attrs = {
+    fg = color(st.fg_color.tag, st.fg_color.value),
+    bg = bg,
+    bold = bit.band(flags, FLAG_BOLD) ~= 0 or nil,
+    italic = bit.band(flags, FLAG_ITALIC) ~= 0 or nil,
+    underline = bit.band(bit.rshift(flags, 8), 7) ~= 0 or nil,
+    reverse = bit.band(flags, FLAG_INVERSE) ~= 0 or nil,
+    strikethrough = bit.band(flags, FLAG_STRIKE) ~= 0 or nil,
+    dim = dim or nil,
+    url = scratch.bool[0] and self:_uri(x, y, viewport) or nil,
+  } }, dim
+end
+
+--- History row y (0 is the oldest) as a line table.
+function M:_history_row(y)
+  local k = consts()
+  local wide = k.CellWide
+  local cells = {}
+  scratch.point.tag = k.PointTag.HISTORY
+  for x = 0, self.cols - 1 do
+    scratch.point.value.coordinate.x, scratch.point.value.coordinate.y = x, y
+    local cell = { text = ' ', width = 1, attrs = {} }
+    if C.ghostty_terminal_grid_ref(self.t, scratch.point, scratch.ref) == 0
+      and C.ghostty_grid_ref_cell(scratch.ref, scratch.cell) == 0
+      and C.ghostty_grid_ref_style(scratch.ref, scratch.style) == 0 then
+      C.ghostty_cell_get(scratch.cell[0], k.CellData.WIDE, scratch.i32)
+      local w, text = scratch.i32[0], ' '
+      if w ~= wide.SPACER_HEAD and w ~= wide.SPACER_TAIL
+        and C.ghostty_grid_ref_graphemes(scratch.ref, scratch.cps, 32, scratch.written) == 0 then
+        local parts = {}
+        for i = 0, math.min(tonumber(scratch.written[0]), 32) - 1 do parts[#parts + 1] = utf8(scratch.cps[i]) end
+        if #parts > 0 then text = table.concat(parts) end
+      end
+      cell = self:_cell(text, w, x, y, scratch.cell[0], scratch.style, false)
+      scratch.point.tag = k.PointTag.HISTORY -- _uri may have used the shared point
+    end
+    cells[x + 1] = cell
+  end
+  return require('bureauless.term.line').build(self.cols, function(i) return cells[i + 1] end)
+end
+
+--- Number of rows in the history.
+function M:_history_count()
+  C.ghostty_terminal_get(self.t, consts().TerminalData.SCROLLBACK_ROWS, scratch.u64)
+  return tonumber(scratch.u64[0])
+end
+
+--- Puts the anchor on the newest history row, or drops it when there is no history.
+function M:_set_anchor(count)
+  local k = consts()
+  if count == 0 then
+    if self.anchor then C.ghostty_tracked_grid_ref_free(self.anchor[0]); self.anchor = nil end
+    return
+  end
+  local p = ffi.new('GhosttyPoint')
+  p.tag = k.PointTag.HISTORY
+  p.value.coordinate.x, p.value.coordinate.y = 0, count - 1
+  if self.anchor then
+    C.ghostty_tracked_grid_ref_set(self.anchor[0], self.t, p)
+  else
+    local h = ffi.new('void*[1]')
+    if C.ghostty_terminal_grid_ref_track(self.t, p, h) == 0 then self.anchor = h end
+  end
+end
+
+--- Reports the history rows added since the last call, oldest first. The anchor sits on the
+--- newest row reported: rows after it are new. When it is gone and the history is below its
+--- cap, the history was erased (CSI 3J): that is reported first, then every row it has now.
+function M:_report_history()
+  local count = self:_history_count()
+  local from = 0
+  if self.anchor then
+    local k = consts()
+    local pt = ffi.new('GhosttyPointCoordinate')
+    if C.ghostty_tracked_grid_ref_has_value(self.anchor[0])
+      and C.ghostty_tracked_grid_ref_point(self.anchor[0], k.PointTag.HISTORY, pt) == 0 then
+      from = pt.y + 1
+    elseif count < SCROLLBACK_LINES and self.on_clear then
+      self.on_clear()
+    end
+  end
+  if self.on_scrollback then
+    for y = from, count - 1 do self.on_scrollback(self:_history_row(y)) end
+  end
+  self:_set_anchor(count)
 end
 
 --- Brings the render state up to date and reads the rows that changed.
@@ -319,12 +404,14 @@ function M:write(data)
       self.on_clipboard(part.clip)
     end
   end
+  self:_report_history()
   self:_update()
 end
 
 function M:resize(rows, cols)
   self.rows, self.cols = rows, cols
   C.ghostty_terminal_resize(self.t, cols, rows, 1, 1)
+  self:_set_anchor(self:_history_count()) -- history was rewrapped: start from here
   self.lines, self.dims = {}, {}
   self:_update()
 end

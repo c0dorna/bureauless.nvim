@@ -139,4 +139,35 @@ return {
     t.eq(true, vt.cursor_visible)
     vt:close()
   end,
+  ['a write that scrolls many screens reports every row once, in order'] = function(t)
+    local pushed, lines = {}, {}
+    local vt = vterm.new({ rows = 5, cols = 10, on_scrollback = function(l) pushed[#pushed + 1] = l.text end })
+    for i = 1, 50 do lines[i] = 'line' .. i end
+    vt:write(table.concat(lines, '\r\n'))
+    t.eq(vim.list_slice(lines, 1, 45), pushed)
+    vt:close()
+  end,
+  ['erasing history then writing reports the clear first'] = function(t)
+    local events = {}
+    local vt = vterm.new({ rows = 3, cols = 10, on_scrollback = function(l) events[#events + 1] = l.text end,
+      on_clear = function() events[#events + 1] = 'clear' end })
+    local lines = {}
+    for i = 1, 10 do lines[i] = 'a' .. i end
+    vt:write(table.concat(lines, '\r\n'))
+    vt:write('\27[3J\r\nx\r\ny\r\nz\r\nw')
+    t.eq({ 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'clear', 'a8', 'a9', 'a10', 'x' }, events)
+    vt:close()
+  end,
+  ['a resize resends nothing'] = function(t)
+    local pushed = {}
+    local vt = vterm.new({ rows = 3, cols = 10, on_scrollback = function(l) pushed[#pushed + 1] = l.text end })
+    vt:write('b1\r\nb2\r\nb3\r\nb4\r\nb5\r\nb6')
+    t.eq({ 'b1', 'b2', 'b3' }, pushed)
+    vt:resize(5, 12)
+    vt:write('')
+    vt:resize(3, 10)
+    vt:write('!')
+    t.eq({ 'b1', 'b2', 'b3' }, pushed)
+    vt:close()
+  end,
 }
