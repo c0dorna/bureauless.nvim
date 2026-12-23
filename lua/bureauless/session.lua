@@ -16,7 +16,7 @@
 -- key goes to Claude instead of the buffer. The mode is the user's: it never changes
 -- because of something Claude shows.
 local config = require('bureauless.config')
-local vterm = require('bureauless.vterm')
+local vterm = require('bureauless.term')
 local input = require('bureauless.input')
 local keys = require('bureauless.keys')
 local highlight = require('bureauless.highlight')

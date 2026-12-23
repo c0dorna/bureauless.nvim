@@ -1,10 +1,22 @@
--- Exercises Neovim's internal libvterm through FFI. A failure here usually means a
--- Neovim release changed the emulator's internals.
-local vterm = require('bureauless.vterm')
+-- Exercises the terminal emulator this Neovim has (libvterm up to 0.13, libghostty-vt
+-- from 0.14) through FFI. A failure here usually means a Neovim release changed it.
+local vterm = require('bureauless.term')
 
 return {
   ['ffi bindings match this nvim'] = function(t)
     t.eq(nil, vterm.check())
+  end,
+  ['the backend is chosen and named'] = function(t)
+    t.eq(nil, vterm.check())
+    t.ok(vterm.backend == 'libvterm' or vterm.backend == 'ghostty', tostring(vterm.backend))
+    t.ok(type(vterm.version()) == 'string')
+  end,
+  ['no usable backend gives one clear error'] = function(t)
+    local failing = { check = function() return 'nope' end }
+    local none = vterm._select({ { 'ghostty', function() return failing end }, { 'libvterm', function() return failing end } })
+    local err = none.check()
+    t.ok(err:find('ghostty: nope', 1, true) and err:find('libvterm: nope', 1, true), err)
+    t.ok(not pcall(none.new, { rows = 1, cols = 1 }), 'new should fail')
   end,
   ['text, colors and cursor'] = function(t)
     local vt = vterm.new({ rows = 4, cols = 30 })

@@ -28,7 +28,7 @@ done
 ]]
 
 local function start(t, opts, args)
-  t.eq(nil, require('bureauless.vterm').check()) -- or the second Neovim would stop at an error prompt
+  t.eq(nil, require('bureauless.term').check()) -- or the second Neovim would stop at an error prompt
   local log = vim.fn.tempname()
   local ch = vim.fn.jobstart({ vim.v.progpath, '--embed', '--clean' }, { rpc = true })
   local e = { ch = ch }

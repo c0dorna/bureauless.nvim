@@ -11,7 +11,7 @@ function M.check()
   else
     h.warn('Neovim ' .. version .. ' is not supported', 'Use Neovim 0.12 or 0.13')
   end
-  local ok, vterm = pcall(require, 'bureauless.vterm')
+  local ok, vterm = pcall(require, 'bureauless.term')
   local err = not ok and tostring(vterm) or vterm.check()
   if err then
     h.error('Terminal emulator not usable: ' .. err, 'Use an official Neovim 0.12 or 0.13 build (LuaJIT, libvterm)')

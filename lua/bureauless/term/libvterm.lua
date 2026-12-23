@@ -55,8 +55,6 @@ void vterm_screen_convert_color_to_rgb(const VTermScreen *screen, VTermColor *co
 void vterm_state_get_cursorpos(const VTermState *state, VTermPos *cursorpos);
 int vterm_state_set_penattr(VTermState *state, int attr, int type, VTermValue *val);
 void vterm_output_set_callback(VTerm *vt, VTermOutputCallback *func, void *user);
-void vterm_mouse_move(VTerm *vt, int row, int col, int mod);
-void vterm_mouse_button(VTerm *vt, int button, bool pressed, int mod);
 size_t schar_get(char *buf_out, uint32_t sc);
 ]])
 
@@ -70,6 +68,8 @@ local COLOR_INDEXED, COLOR_DEFAULT_FG, COLOR_DEFAULT_BG = 0x01, 0x02, 0x04
 
 local M = {}
 M.__index = M
+
+function M.version() return 'libvterm' end
 
 --- Returns nil when the FFI bindings are usable, or an error message.
 function M.check()
@@ -312,12 +312,6 @@ end
 function M:cursor()
   C.vterm_state_get_cursorpos(self.state, scratch_pos)
   return scratch_pos.row, scratch_pos.col
-end
-
---- Encodes a mouse event in whatever protocol the program enabled. 0-based.
-function M:mouse(button, pressed, row, col)
-  C.vterm_mouse_move(self.vt, row, col, 0)
-  C.vterm_mouse_button(self.vt, button, pressed, 0)
 end
 
 return M
