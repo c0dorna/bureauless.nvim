@@ -128,6 +128,7 @@ end
 local FLAG_BOLD, FLAG_ITALIC, FLAG_FAINT, FLAG_INVERSE, FLAG_STRIKE = 1, 2, 4, 16, 64
 local COLOR_NONE, COLOR_PALETTE = 0, 1
 local SCROLLBACK_LINES = 10000
+local ERASE_HISTORY = '\27[3J'
 
 local K -- enum values by type and name, filled from the type description
 local function consts()
@@ -155,8 +156,10 @@ for i = 16, 231 do
   local n = i - 16
   PALETTE[i] = ('#%02x%02x%02x'):format(math.floor(n / 36) * 0x33, math.floor(n / 6) % 6 * 0x33, n % 6 * 0x33)
 end
-for i = 232, 254 do PALETTE[i] = ('#%02x%02x%02x'):format(11 * (i - 232), 11 * (i - 232), 11 * (i - 232)) end
-PALETTE[255] = '#ffffff'
+for i = 232, 255 do
+  local v = math.floor((i - 232) * 255 / 23)
+  PALETTE[i] = ('#%02x%02x%02x'):format(v, v, v)
+end
 
 local function color(tag, value)
   if tag == COLOR_NONE then return nil end
@@ -399,7 +402,18 @@ end
 function M:write(data)
   for _, part in ipairs(self.splitter:feed(data)) do
     if part.text then
-      C.ghostty_terminal_vt_write(self.t, part.text, #part.text)
+      -- History rows pushed before an erase in the same write must be reported before it.
+      local text, at = part.text, 1
+      while true do
+        local e = text:find(ERASE_HISTORY, at, true)
+        if not e then break end
+        C.ghostty_terminal_vt_write(self.t, text:sub(at, e - 1), e - at)
+        self:_report_history()
+        at = e
+        C.ghostty_terminal_vt_write(self.t, ERASE_HISTORY, #ERASE_HISTORY)
+        at = at + #ERASE_HISTORY
+      end
+      C.ghostty_terminal_vt_write(self.t, text:sub(at), #text - at + 1)
     elseif self.on_clipboard then
       self.on_clipboard(part.clip)
     end
