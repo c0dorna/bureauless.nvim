@@ -179,7 +179,7 @@ Set any key to `false` to disable it. Other keys that work as link openers if `<
 
 The plugin starts `claude` itself and reads everything it prints. That output goes through a terminal emulator you never see: the one Neovim itself uses for `:terminal`, called through LuaJIT FFI (libvterm up to 0.13, libghostty-vt from 0.14). On every redraw (batched to about 60 per second, so Claude's animations stay smooth), the emulator's screen is copied into the buffer with its colors, and lines that scroll off the top are kept above it as the conversation history.
 
-Links are read from the output stream (OSC 8) before they reach the emulator, so each character of a link label knows its target. They become extmarks with a `url`, which is also what makes them clickable in terminals that support it.
+Each character of a link label (OSC 8) knows its target: libghostty-vt keeps links itself, and for libvterm, which drops them, they are read from the output stream before it reaches the emulator. They become extmarks with a `url`, which is also what makes them clickable in terminals that support it.
 
 The prompt box rows are replaced by the prompt text, one buffer line per prompt line. When you edit those lines, the plugin compares the text before and after and sends Claude only the keystrokes for the difference (arrows to get there, backspaces, the new text). When Claude changes the prompt itself (history, completion, submit), the plugin reads it back from the screen.
 
