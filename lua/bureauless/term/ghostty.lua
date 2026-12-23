@@ -65,6 +65,8 @@ GhosttyResult ghostty_render_state_row_cells_get(GhosttyRenderStateRowCells cell
 GhosttyResult ghostty_grid_ref_cell(const GhosttyGridRef *ref, GhosttyCell *out_cell);
 GhosttyResult ghostty_grid_ref_style(const GhosttyGridRef *ref, GhosttyStyle *out_style);
 GhosttyResult ghostty_grid_ref_graphemes(const GhosttyGridRef *ref, uint32_t *buf, size_t len, size_t *out_written);
+GhosttyResult ghostty_grid_ref_row(const GhosttyGridRef *ref, GhosttyRow *out_row);
+GhosttyResult ghostty_row_get(GhosttyRow row, int32_t data, void *out);
 GhosttyResult ghostty_grid_ref_hyperlink_uri(const GhosttyGridRef *ref, uint8_t *buf, size_t len, size_t *out_written);
 void ghostty_tracked_grid_ref_free(GhosttyTrackedGridRef ref);
 bool ghostty_tracked_grid_ref_has_value(GhosttyTrackedGridRef ref);
@@ -84,6 +86,40 @@ local STRUCTS = {
   'GhosttyCodepointBuffer', 'GhosttyPointCoordinate', 'GhosttyPointValue', 'GhosttyPoint', 'GhosttyGridRef',
   'GhosttyRenderStateCursor', 'GhosttyRenderStateColors', 'GhosttyTerminalModeConfig',
 }
+
+-- Enum values read, by type. Their numbers come from the library's description.
+local ENUMS = {
+  Result = 'OUT_OF_SPACE',
+  TerminalOption = 'SCROLLBACK_MAX_LINES SCROLLBACK_MAX_BYTES MODE_DEFAULT RESIZE_PULL_SCROLLBACK'
+    .. ' WRITE_PTY TITLE_CHANGED',
+  TerminalData = 'COLS SCROLLBACK_ROWS ACTIVE_SCREEN CURSOR_VISIBLE CURSOR_X CURSOR_Y TITLE',
+  TerminalScreen = 'ALTERNATE',
+  PointTag = 'VIEWPORT HISTORY',
+  RowData = 'WRAP_CONTINUATION',
+  CellData = 'WIDE CONTENT_TAG COLOR_PALETTE COLOR_RGB HAS_HYPERLINK',
+  CellWide = 'WIDE SPACER_HEAD SPACER_TAIL',
+  CellContentTag = 'BG_COLOR_PALETTE BG_COLOR_RGB',
+  RenderStateData = 'ROW_ITERATOR',
+  RenderStateDirty = 'FALSE',
+  RenderStateOption = 'DIRTY',
+  RenderStateRowData = 'CELLS DIRTY',
+  RenderStateRowOption = 'DIRTY',
+  RenderStateRowCellsData = 'RAW STYLE GRAPHEMES_BUF',
+}
+
+--- ENUMS with their values from a type description, or nil and the first name it lacks.
+local function enums(t)
+  local k = {}
+  for name, list in pairs(ENUMS) do
+    local values = (t.types['Ghostty' .. name] or {}).values or {}
+    k[name] = {}
+    for v in list:gmatch('%S+') do
+      if not values[v] then return nil, name .. '.' .. v end
+      k[name][v] = values[v]
+    end
+  end
+  return k
+end
 
 local info -- the decoded type description, once read
 local function type_info(json)
@@ -123,6 +159,11 @@ function M.check(json)
       if off ~= f.offset then return differs(name, field, f.offset, off) end
     end
   end
+  local _, missing = enums(t)
+  if missing then
+    return ('libghostty-vt %s: no %s; this Neovim is newer than Bureauless supports')
+      :format(t.library_version or '?', missing)
+  end
 end
 
 -- Enum constants come from the library's own description (see `consts`), these are #defines.
@@ -132,13 +173,10 @@ local SCROLLBACK_LINES = 10000
 local ERASE_HISTORY = '\27[3J'
 local MODE_GRAPHEME_CLUSTER = 2027 -- DEC private mode: emoji sequences take the width Claude expects
 
-local K -- enum values by type and name, filled from the type description
+local K -- ENUMS read from the library, once
 local function consts()
-  if K then return K end
-  local t, k = type_info().types, {}
-  for name, d in pairs(t) do if d.values then k[name:gsub('^Ghostty', '')] = d.values end end
-  K = k
-  return k
+  K = K or assert(enums(type_info()))
+  return K
 end
 
 --- UTF-8 for one codepoint.
@@ -172,11 +210,26 @@ end
 local scratch = {
   style = ffi.new('GhosttyStyle'), cell = ffi.new('GhosttyCell[1]'), u32 = ffi.new('uint32_t[1]'),
   i32 = ffi.new('int32_t[1]'), u16 = ffi.new('uint16_t[1]'), u64 = ffi.new('uint64_t[1]'), bool = ffi.new('bool[1]'),
-  cps = ffi.new('uint32_t[32]'), graphemes = ffi.new('GhosttyCodepointBuffer'), str = ffi.new('GhosttyString'),
-  point = ffi.new('GhosttyPoint'), ref = ffi.new('GhosttyGridRef'), uri = ffi.new('uint8_t[4096]'),
-  written = ffi.new('size_t[1]'), rgb = ffi.new('GhosttyColorRgb'), u8 = ffi.new('uint8_t[1]'),
+  graphemes = ffi.new('GhosttyCodepointBuffer'), str = ffi.new('GhosttyString'), point = ffi.new('GhosttyPoint'),
+  ref = ffi.new('GhosttyGridRef'), written = ffi.new('size_t[1]'), rgb = ffi.new('GhosttyColorRgb'),
+  u8 = ffi.new('uint8_t[1]'), row = ffi.new('GhosttyRow[1]'), coord = ffi.new('GhosttyPointCoordinate'),
 }
-scratch.graphemes.ptr, scratch.graphemes.cap = scratch.cps, 32
+
+-- Buffers that grow when the library answers OUT_OF_SPACE with the size it needs.
+local cps, uri, uri_cap = nil, ffi.new('uint8_t[1024]'), 1024
+local function grow_cps(n)
+  cps = ffi.new('uint32_t[?]', n)
+  scratch.graphemes.ptr, scratch.graphemes.cap = cps, n
+end
+grow_cps(8)
+
+--- The first n codepoints of `cps` as UTF-8, or a space when there are none.
+local function grapheme(n)
+  if n < 2 then return n == 1 and utf8(cps[0]) or ' ' end
+  local parts = {}
+  for i = 0, n - 1 do parts[i + 1] = utf8(cps[i]) end
+  return table.concat(parts)
+end
 
 --- @param opts bureauless.VtermOpts
 function M.new(opts)
@@ -232,8 +285,13 @@ function M:_uri(x, y, viewport)
   scratch.point.tag = viewport == false and k.PointTag.HISTORY or k.PointTag.VIEWPORT
   scratch.point.value.coordinate.x, scratch.point.value.coordinate.y = x, y
   if C.ghostty_terminal_grid_ref(self.t, scratch.point, scratch.ref) ~= 0 then return nil end
-  if C.ghostty_grid_ref_hyperlink_uri(scratch.ref, scratch.uri, 4096, scratch.written) ~= 0 then return nil end
-  return ffi.string(scratch.uri, scratch.written[0])
+  local r = C.ghostty_grid_ref_hyperlink_uri(scratch.ref, uri, uri_cap, scratch.written)
+  if r == k.Result.OUT_OF_SPACE then
+    uri_cap = tonumber(scratch.written[0])
+    uri = ffi.new('uint8_t[?]', uri_cap)
+    r = C.ghostty_grid_ref_hyperlink_uri(scratch.ref, uri, uri_cap, scratch.written)
+  end
+  return r == 0 and ffi.string(uri, scratch.written[0]) or nil
 end
 
 --- Reads the row the iterator is on into a line table, and the dim flag of each column.
@@ -246,18 +304,16 @@ function M:_read_current(y)
     C.ghostty_render_state_row_cells_get(self.cells[0], cd.RAW, scratch.cell)
     C.ghostty_render_state_row_cells_get(self.cells[0], cd.STYLE, scratch.style)
     C.ghostty_cell_get(scratch.cell[0], k.CellData.WIDE, scratch.i32)
-    local w = scratch.i32[0]
-    local text = ' '
+    local w, s = scratch.i32[0], ' '
     if w ~= wide.SPACER_HEAD and w ~= wide.SPACER_TAIL then
-      C.ghostty_render_state_row_cells_get(self.cells[0], cd.GRAPHEMES_BUF, scratch.graphemes)
-      local n = tonumber(scratch.graphemes.len)
-      if n > 0 then
-        local parts = {}
-        for i = 0, math.min(n, 32) - 1 do parts[#parts + 1] = utf8(scratch.cps[i]) end
-        text = table.concat(parts)
+      local g = scratch.graphemes
+      if C.ghostty_render_state_row_cells_get(self.cells[0], cd.GRAPHEMES_BUF, g) == k.Result.OUT_OF_SPACE then
+        grow_cps(tonumber(g.len))
+        C.ghostty_render_state_row_cells_get(self.cells[0], cd.GRAPHEMES_BUF, g)
       end
+      s = grapheme(tonumber(g.len))
     end
-    local cell, dim = self:_cell(text, w, x, y, scratch.cell[0], scratch.style, true)
+    local cell, dim = self:_cell(s, w, x, y, scratch.cell[0], scratch.style, true)
     cells[x + 1] = cell
     dims[x] = dim
     x = x + 1
@@ -317,14 +373,16 @@ function M:_history_row(y)
     if found and x < width and C.ghostty_grid_ref_cell(ref, scratch.cell) == 0
       and C.ghostty_grid_ref_style(ref, scratch.style) == 0 then
       C.ghostty_cell_get(scratch.cell[0], k.CellData.WIDE, scratch.i32)
-      local w, text = scratch.i32[0], ' '
-      if w ~= wide.SPACER_HEAD and w ~= wide.SPACER_TAIL
-        and C.ghostty_grid_ref_graphemes(ref, scratch.cps, 32, scratch.written) == 0 then
-        local parts = {}
-        for i = 0, math.min(tonumber(scratch.written[0]), 32) - 1 do parts[#parts + 1] = utf8(scratch.cps[i]) end
-        if #parts > 0 then text = table.concat(parts) end
+      local w, s, n = scratch.i32[0], ' ', scratch.written
+      if w ~= wide.SPACER_HEAD and w ~= wide.SPACER_TAIL then
+        local r = C.ghostty_grid_ref_graphemes(ref, cps, scratch.graphemes.cap, n)
+        if r == k.Result.OUT_OF_SPACE then
+          grow_cps(tonumber(n[0]))
+          r = C.ghostty_grid_ref_graphemes(ref, cps, scratch.graphemes.cap, n)
+        end
+        if r == 0 then s = grapheme(tonumber(n[0])) end
       end
-      cell = self:_cell(text, w, x, y, scratch.cell[0], scratch.style, false)
+      cell = self:_cell(s, w, x, y, scratch.cell[0], scratch.style, false)
     end
     cells[x + 1] = cell
   end
@@ -355,22 +413,31 @@ function M:_set_anchor(count)
   end
 end
 
+--- Whether history row y continues the row above it.
+function M:_continues(y)
+  local k = consts()
+  scratch.point.tag = k.PointTag.HISTORY
+  scratch.point.value.coordinate.x, scratch.point.value.coordinate.y = 0, y
+  return C.ghostty_terminal_grid_ref(self.t, scratch.point, scratch.ref) == 0
+    and C.ghostty_grid_ref_row(scratch.ref, scratch.row) == 0
+    and C.ghostty_row_get(scratch.row[0], k.RowData.WRAP_CONTINUATION, scratch.bool) == 0 and scratch.bool[0]
+end
+
 --- Reports the history rows added since the last call, oldest first. The anchor sits on the
 --- newest row reported: rows after it are new; when it is gone (dropped at the cap, or erased,
---- which `write` reports itself), every row the history has now is new. Nothing is reported
---- while the alternate screen is shown: like libvterm, it has no history of its own.
-function M:_report_history()
+--- which `write` reports itself), every row the history has now is new. After a resize, rows
+--- that continue the anchor's are its own, rewrapped, and a lost anchor leaves nothing to tell
+--- new rows by. Nothing is reported while the alternate screen is shown: like libvterm, it has
+--- no history of its own.
+function M:_report_history(resized)
   local k = consts()
   C.ghostty_terminal_get(self.t, k.TerminalData.ACTIVE_SCREEN, scratch.i32)
   if scratch.i32[0] == k.TerminalScreen.ALTERNATE then return end
-  local count = self:_history_count()
-  local from = 0
-  if self.anchor then
-    local pt = ffi.new('GhosttyPointCoordinate')
-    if C.ghostty_tracked_grid_ref_has_value(self.anchor[0])
-      and C.ghostty_tracked_grid_ref_point(self.anchor[0], k.PointTag.HISTORY, pt) == 0 then
-      from = pt.y + 1
-    end
+  local count, from = self:_history_count(), resized and math.huge or 0
+  if self.anchor and C.ghostty_tracked_grid_ref_has_value(self.anchor[0])
+    and C.ghostty_tracked_grid_ref_point(self.anchor[0], k.PointTag.HISTORY, scratch.coord) == 0 then
+    from = scratch.coord.y + 1
+    while resized and from < count and self:_continues(from) do from = from + 1 end
   end
   if self.on_scrollback then
     for y = from, count - 1 do self.on_scrollback(self:_history_row(y)) end
@@ -411,6 +478,7 @@ end
 
 --- Feeds program output. OSC 52 is taken out first so both backends treat it alike.
 function M:write(data)
+  if not self.t then return end
   for _, part in ipairs(self.splitter:feed(data)) do
     if part.text then
       -- History rows pushed before an erase (CSI 3J) in the same write are reported first, then
@@ -444,9 +512,9 @@ function M:write(data)
 end
 
 function M:resize(rows, cols)
-  if C.ghostty_terminal_resize(self.t, cols, rows, 1, 1) ~= 0 then return end
+  if not self.t or C.ghostty_terminal_resize(self.t, cols, rows, 1, 1) ~= 0 then return end
   self.rows, self.cols = rows, cols
-  self:_set_anchor(self:_history_count()) -- history was rewrapped: start from here
+  self:_report_history(true)
   self.lines, self.dims = {}, {}
   self:_update()
 end

@@ -41,6 +41,24 @@ return {
     t.eq({ { 'the docs', 'https://example.com/a' } }, linked)
     vt:close()
   end,
+  ['a long link keeps its whole url'] = function(t)
+    -- libghostty-vt keeps OSC sequences of up to 2 KB
+    local url, pushed = 'https://example.com/' .. ('x'):rep(2000), {}
+    local vt = vterm.new({ rows = 2, cols = 20, on_scrollback = function(l) pushed[#pushed + 1] = l end })
+    local link = '\27]8;;' .. url .. '\27\\link\27]8;;\27\\'
+    vt:write(link .. '\r\n' .. link .. '\r\n')
+    t.eq({ true, true }, { pushed[1].runs[1][3].url == url, vt:row(0).runs[1][3].url == url })
+    vt:close()
+  end,
+  ['calls after close do nothing'] = function(t)
+    local vt = vterm.new({ rows = 2, cols = 10, on_output = function() end, on_scrollback = function() end })
+    vt:write('one')
+    vt:close()
+    vt:write('\27[6n two\r\n\r\nthree')
+    vt:resize(3, 12)
+    vt:close()
+    t.eq('one', vt:row(0).text)
+  end,
   ['wide and multibyte characters keep byte offsets'] = function(t)
     local vt = vterm.new({ rows = 1, cols = 20 })
     vt:write('a界b─c')

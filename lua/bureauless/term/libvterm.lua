@@ -170,13 +170,16 @@ function M.new(opts)
   return self
 end
 
+--- Frees the callbacks; the emulator goes with the object. Later calls do nothing.
 function M:close()
+  self.closed = true
   for _, k in ipairs({ 'sb_cb', 'clear_cb', 'prop_cb', 'damage_cb', 'out_cb' }) do
     if self[k] then self[k]:free(); self[k] = nil end
   end
 end
 
 function M:resize(rows, cols)
+  if self.closed then return end
   self.rows, self.cols = rows, cols
   C.vterm_set_size(self.vt, rows, cols)
   C.vterm_screen_flush_damage(self.screen)
@@ -200,6 +203,7 @@ end
 --- Feeds program output. OSC 8 and OSC 52 are handled here because LuaJIT cannot
 --- receive libvterm's by-value string fragments in a callback.
 function M:write(data)
+  if self.closed then return end
   for _, part in ipairs(self.splitter:feed(data)) do
     if part.text then
       C.vterm_input_write(self.vt, part.text, #part.text)
