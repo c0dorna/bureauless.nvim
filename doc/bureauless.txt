@@ -44,7 +44,11 @@ copied into the buffer with its colors and links.
 :BL [args]              Start Claude Code in the current window. Arguments
                         go to `claude` as they are, e.g. `:BL --model haiku`.
 
-:BL resume              Start with `--resume`, to pick a conversation.
+:BL resume [n|title]    Start with `--resume`, to pick a conversation. With
+:BL r [n|title]         a number, the conversation at that place in Claude's
+                        list (0 is the newest); with a title, the newest
+                        conversation of that title. <Tab> completes titles
+                        in the order of the list.
 
 :BL continue            Start with `--continue`, the last conversation.
 

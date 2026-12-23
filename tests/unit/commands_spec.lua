@@ -51,7 +51,11 @@ return {
     t.eq({ 'reload' }, vim.fn.getcompletion('Bureauless re', 'cmdline'))
     t.eq({ 'health' }, vim.fn.getcompletion('Bureauless he', 'cmdline'))
     t.eq({ 'debug' }, vim.fn.getcompletion('Bureauless de', 'cmdline'))
-    t.eq({}, vim.fn.getcompletion('BL resume ', 'cmdline'))
+    local config = vim.env.CLAUDE_CONFIG_DIR
+    vim.env.CLAUDE_CONFIG_DIR = vim.fn.tempname() -- no saved conversations to complete
+    local titles = vim.fn.getcompletion('BL resume ', 'cmdline')
+    vim.env.CLAUDE_CONFIG_DIR = config
+    t.eq({}, titles)
     teardown()
     t.eq({ { 'reload' } }, calls)
     t.ok(warned and warned:find(':BL', 1, true), warned)

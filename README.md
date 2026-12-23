@@ -70,7 +70,7 @@ vim.pack.add({ 'https://github.com/paulo-granthon/bureauless.nvim' })
 
 ## Usage
 
-`:BL` starts Claude Code in the current window. `:BL resume` and `:BL continue` start it with `--resume` or `--continue`, and any other arguments go to `claude` as they are, e.g. `:BL --model haiku`. `:BL close` ends it (see [Closing](#closing)).
+`:BL` starts Claude Code in the current window. `:BL resume` (or `:BL r`) and `:BL continue` start it with `--resume` or `--continue`, and any other arguments go to `claude` as they are, e.g. `:BL --model haiku`. `:BL resume` also takes a conversation by its place in Claude's list, `0` being the newest, or by its title, which `<Tab>` completes in the order of that list. `:BL close` ends it (see [Closing](#closing)).
 
 `:Bureauless` is for the plugin itself: `:Bureauless health` runs `:checkhealth bureauless` (Neovim version, the terminal library, `claude`, tmux settings), `:Bureauless debug` saves a report for a bug report (see [Reporting a bug](#reporting-a-bug)), and `:Bureauless reload` is for [working on the plugin](#working-on-the-plugin). `:help bureauless` has the reference.
 
