@@ -170,4 +170,42 @@ return {
     t.eq({ 'b1', 'b2', 'b3' }, pushed)
     vt:close()
   end,
+  ['one large write after some history reports every row, without a clear'] = function(t)
+    local pushed, cleared, lines = {}, 0, {}
+    local vt = vterm.new({ rows = 10, cols = 120, on_scrollback = function(l) pushed[#pushed + 1] = l.text end,
+      on_clear = function() cleared = cleared + 1 end })
+    for i = 1, 110 do lines[i] = 'before ' .. i end
+    vt:write(table.concat(lines, '\r\n') .. '\r\n')
+    local big = {}
+    for i = 1, 1600 do big[i] = ('line %04d '):format(i) .. ('x'):rep(30) end
+    vt:write(table.concat(big, '\r\n'))
+    t.eq(0, cleared)
+    t.eq(110 + 1600 - 10, #pushed)
+    t.eq('line 1590 ' .. ('x'):rep(30), pushed[#pushed])
+    vt:close()
+  end,
+  ['the alternate screen adds nothing to the history, and leaving it repeats nothing'] = function(t)
+    local pushed = {}
+    local vt = vterm.new({ rows = 4, cols = 20, on_scrollback = function(l) pushed[#pushed + 1] = l.text end })
+    local lines = {}
+    for i = 1, 12 do lines[i] = 'l' .. i end
+    vt:write(table.concat(lines, '\r\n'))
+    vt:write('\27[?1049h\27[Hfull\r\nscreen\r\n1\r\n2\r\n3\r\n4')
+    vt:write('\27[?1049l\r\nm1')
+    t.eq({ 'l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7', 'l8', 'l9' }, pushed)
+    vt:close()
+  end,
+  ['emoji with modifiers and joiners take the columns Claude expects'] = function(t)
+    for _, e in ipairs({ '⚠️', '✔️', '👍🏽', '🇧🇷', '👨‍👩‍👧' }) do
+      local vt = vterm.new({ rows = 2, cols = 20 })
+      vt:write(e .. 'x')
+      t.eq({ 0, 3 }, { vt:cursor() }, e)
+      vt:close()
+    end
+  end,
+  ['a skipped backend says why'] = function(t)
+    if vterm.backend == 'libvterm' then
+      t.ok((vterm.skipped.ghostty or ''):find('ghostty_type_json', 1, true), vim.inspect(vterm.skipped))
+    end
+  end,
 }

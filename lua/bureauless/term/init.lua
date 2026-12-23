@@ -29,8 +29,12 @@ end
 
 local ffi = require('ffi')
 pcall(ffi.cdef, 'const char *ghostty_type_json(void);')
-local candidates = { { 'libvterm', function() return require('bureauless.term.libvterm') end } }
-if pcall(function() return ffi.C.ghostty_type_json end) then
-  table.insert(candidates, 1, { 'ghostty', function() return require('bureauless.term.ghostty') end })
-end
-return M._select(candidates)
+return M._select({
+  { 'ghostty', function()
+    if not pcall(function() return ffi.C.ghostty_type_json end) then
+      error('symbol ghostty_type_json not exported by this nvim binary (libghostty-vt builds, 0.14, are supported)', 0)
+    end
+    return require('bureauless.term.ghostty')
+  end },
+  { 'libvterm', function() return require('bureauless.term.libvterm') end },
+})

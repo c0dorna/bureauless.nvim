@@ -12,7 +12,7 @@ return {
   colors = { rows = 6, cols = 40, data = '\27[31mred\27[0m \27[1;32mbold\27[0m \27[38;5;208m208\27[0m '
     .. '\27[38;5;245mgray\27[0m\r\n\27[48;2;10;20;30m rgb bg \27[0m \27[3mit\27[23m \27[4mun\27[24m '
     .. '\27[7mrev\27[27m \27[9mst\27[29m\r\n\27[44m\27[K\27[0mafter an erase with a background' },
-  wide = { rows = 6, cols = 12, data = 'a界b─c 😀 x\r\nabcdefghijk界\r\n漢字漢字漢字漢' },
+  wide = { rows = 6, cols = 12, data = 'a界b─c 😀 x\r\nabcdefghijk界\r\n漢字漢字漢字漢\r\n⚠️ ✔️ 👍🏽 🇧🇷 👨‍👩‍👧 z' },
   dim = { rows = 6, cols = 40, data = '\27[2mTry "write a test"\27[22m\r\nnormal \27[2mdim\27[0m' },
   links = { rows = 6, cols = 40, data = 'see \27]8;;https://example.com/a\27\\the docs\27]8;;\27\\ and '
     .. '\27]8;id=1;https://example.com/b\7more\27]8;;\7 ok' },

@@ -27,6 +27,7 @@ typedef struct { uint16_t x; uint32_t y; } GhosttyPointCoordinate;
 typedef union { GhosttyPointCoordinate coordinate; uint64_t _padding[2]; } GhosttyPointValue;
 typedef struct { int32_t tag; GhosttyPointValue value; } GhosttyPoint;
 typedef struct { void *node; uint16_t x; uint16_t y; } GhosttyGridRef;
+typedef struct { uint16_t mode; bool value; } GhosttyTerminalModeConfig;
 typedef struct {
   size_t size; bool viewport_has_value; uint16_t viewport_x; uint16_t viewport_y; bool wide_tail;
   bool visible; bool blinking; bool password_input; int32_t visual_style;
@@ -81,7 +82,7 @@ M.__index = M
 local STRUCTS = {
   'GhosttyColorRgb', 'GhosttyStyleColorValue', 'GhosttyStyleColor', 'GhosttyStyle', 'GhosttyString',
   'GhosttyCodepointBuffer', 'GhosttyPointCoordinate', 'GhosttyPointValue', 'GhosttyPoint', 'GhosttyGridRef',
-  'GhosttyRenderStateCursor', 'GhosttyRenderStateColors',
+  'GhosttyRenderStateCursor', 'GhosttyRenderStateColors', 'GhosttyTerminalModeConfig',
 }
 
 local info -- the decoded type description, once read
@@ -129,6 +130,7 @@ local FLAG_BOLD, FLAG_ITALIC, FLAG_FAINT, FLAG_INVERSE, FLAG_STRIKE = 1, 2, 4, 1
 local COLOR_NONE, COLOR_PALETTE = 0, 1
 local SCROLLBACK_LINES = 10000
 local ERASE_HISTORY = '\27[3J'
+local MODE_GRAPHEME_CLUSTER = 2027 -- DEC private mode: emoji sequences take the width Claude expects
 
 local K -- enum values by type and name, filled from the type description
 local function consts()
@@ -180,7 +182,7 @@ scratch.graphemes.ptr, scratch.graphemes.cap = scratch.cps, 32
 function M.new(opts)
   local k = consts()
   local self = setmetatable({ rows = opts.rows, cols = opts.cols, lines = {}, dims = {}, cursor_visible = true,
-    on_clipboard = opts.on_clipboard, on_scrollback = opts.on_scrollback, on_clear = opts.on_clear,
+    on_clipboard = opts.on_clipboard, on_scrollback = opts.on_scrollback, on_clear = opts.on_clear, held = '',
     cur = { 0, 0 } }, M)
   local h = ffi.new('void*[1]')
   assert(C.ghostty_terminal_new(nil, h, opts.cols, opts.rows) == 0, 'ghostty_terminal_new failed')
@@ -193,6 +195,10 @@ function M.new(opts)
   self.cells = ffi.new('void*[1]', h[0])
   local opt = k.TerminalOption
   C.ghostty_terminal_set(self.t, opt.SCROLLBACK_MAX_LINES, ffi.new('uint64_t[1]', SCROLLBACK_LINES))
+  -- The byte limit (10,000 by default) would otherwise cap the history at a few hundred rows.
+  C.ghostty_terminal_set(self.t, opt.SCROLLBACK_MAX_BYTES, ffi.new('uint64_t[1]', 0xffffffffffffffffULL))
+  -- Also the default a full reset (RIS) goes back to.
+  C.ghostty_terminal_set(self.t, opt.MODE_DEFAULT, ffi.new('GhosttyTerminalModeConfig', MODE_GRAPHEME_CLUSTER, true))
   -- like libvterm here: a taller screen does not take rows back from the history
   C.ghostty_terminal_set(self.t, opt.RESIZE_PULL_SCROLLBACK, ffi.new('bool[1]', false))
   if opts.on_output then
@@ -203,7 +209,7 @@ function M.new(opts)
   end
   self.title_cb = ffi.cast('GhosttyTerminalTitleChangedFn', function() self.title_changed = true end)
   C.ghostty_terminal_set(self.t, opt.TITLE_CHANGED, self.title_cb)
-  self.colors = ffi.new('GhosttyRenderStateColors')
+  self.row_ref = ffi.new('GhosttyGridRef')
   self.splitter = require('bureauless.osc').new({ links = false })
   self:_update()
   return self
@@ -297,24 +303,25 @@ end
 function M:_history_row(y)
   local k = consts()
   local wide = k.CellWide
-  local cells = {}
+  local cells, ref = {}, self.row_ref
   scratch.point.tag = k.PointTag.HISTORY
+  scratch.point.value.coordinate.x, scratch.point.value.coordinate.y = 0, y
+  -- Looking a cell up walks the history pages: look the row up once, then step along it.
+  local found = C.ghostty_terminal_grid_ref(self.t, scratch.point, ref) == 0
   for x = 0, self.cols - 1 do
-    scratch.point.value.coordinate.x, scratch.point.value.coordinate.y = x, y
+    ref.x = x
     local cell = { text = ' ', width = 1, attrs = {} }
-    if C.ghostty_terminal_grid_ref(self.t, scratch.point, scratch.ref) == 0
-      and C.ghostty_grid_ref_cell(scratch.ref, scratch.cell) == 0
-      and C.ghostty_grid_ref_style(scratch.ref, scratch.style) == 0 then
+    if found and C.ghostty_grid_ref_cell(ref, scratch.cell) == 0
+      and C.ghostty_grid_ref_style(ref, scratch.style) == 0 then
       C.ghostty_cell_get(scratch.cell[0], k.CellData.WIDE, scratch.i32)
       local w, text = scratch.i32[0], ' '
       if w ~= wide.SPACER_HEAD and w ~= wide.SPACER_TAIL
-        and C.ghostty_grid_ref_graphemes(scratch.ref, scratch.cps, 32, scratch.written) == 0 then
+        and C.ghostty_grid_ref_graphemes(ref, scratch.cps, 32, scratch.written) == 0 then
         local parts = {}
         for i = 0, math.min(tonumber(scratch.written[0]), 32) - 1 do parts[#parts + 1] = utf8(scratch.cps[i]) end
         if #parts > 0 then text = table.concat(parts) end
       end
       cell = self:_cell(text, w, x, y, scratch.cell[0], scratch.style, false)
-      scratch.point.tag = k.PointTag.HISTORY -- _uri may have used the shared point
     end
     cells[x + 1] = cell
   end
@@ -346,19 +353,20 @@ function M:_set_anchor(count)
 end
 
 --- Reports the history rows added since the last call, oldest first. The anchor sits on the
---- newest row reported: rows after it are new. When it is gone and the history is below its
---- cap, the history was erased (CSI 3J): that is reported first, then every row it has now.
+--- newest row reported: rows after it are new; when it is gone (dropped at the cap, or erased,
+--- which `write` reports itself), every row the history has now is new. Nothing is reported
+--- while the alternate screen is shown: like libvterm, it has no history of its own.
 function M:_report_history()
+  local k = consts()
+  C.ghostty_terminal_get(self.t, k.TerminalData.ACTIVE_SCREEN, scratch.i32)
+  if scratch.i32[0] == k.TerminalScreen.ALTERNATE then return end
   local count = self:_history_count()
   local from = 0
   if self.anchor then
-    local k = consts()
     local pt = ffi.new('GhosttyPointCoordinate')
     if C.ghostty_tracked_grid_ref_has_value(self.anchor[0])
       and C.ghostty_tracked_grid_ref_point(self.anchor[0], k.PointTag.HISTORY, pt) == 0 then
       from = pt.y + 1
-    elseif count < SCROLLBACK_LINES and self.on_clear then
-      self.on_clear()
     end
   end
   if self.on_scrollback then
@@ -402,16 +410,26 @@ end
 function M:write(data)
   for _, part in ipairs(self.splitter:feed(data)) do
     if part.text then
-      -- History rows pushed before an erase in the same write must be reported before it.
-      local text, at = part.text, 1
+      -- History rows pushed before an erase (CSI 3J) in the same write are reported first, then
+      -- the clear. An erase cut across two writes is held back until it is whole.
+      local text, at = self.held .. part.text, 1
+      self.held = ''
       while true do
         local e = text:find(ERASE_HISTORY, at, true)
         if not e then break end
         C.ghostty_terminal_vt_write(self.t, text:sub(at, e - 1), e - at)
         self:_report_history()
-        at = e
         C.ghostty_terminal_vt_write(self.t, ERASE_HISTORY, #ERASE_HISTORY)
-        at = at + #ERASE_HISTORY
+        if self.on_clear then self.on_clear() end
+        self:_set_anchor(0)
+        at = e + #ERASE_HISTORY
+      end
+      for n = #ERASE_HISTORY - 1, 1, -1 do
+        if #text - at + 1 >= n and text:sub(-n) == ERASE_HISTORY:sub(1, n) then
+          self.held = text:sub(-n)
+          text = text:sub(1, -n - 1)
+          break
+        end
       end
       C.ghostty_terminal_vt_write(self.t, text:sub(at), #text - at + 1)
     elseif self.on_clipboard then
