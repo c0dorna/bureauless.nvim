@@ -308,10 +308,13 @@ function M:_history_row(y)
   scratch.point.value.coordinate.x, scratch.point.value.coordinate.y = 0, y
   -- Looking a cell up walks the history pages: look the row up once, then step along it.
   local found = C.ghostty_terminal_grid_ref(self.t, scratch.point, ref) == 0
+  -- Never step past the row Ghostty has, whatever width this side expects.
+  C.ghostty_terminal_get(self.t, k.TerminalData.COLS, scratch.u16)
+  local width = math.min(self.cols, scratch.u16[0])
   for x = 0, self.cols - 1 do
     ref.x = x
     local cell = { text = ' ', width = 1, attrs = {} }
-    if found and C.ghostty_grid_ref_cell(ref, scratch.cell) == 0
+    if found and x < width and C.ghostty_grid_ref_cell(ref, scratch.cell) == 0
       and C.ghostty_grid_ref_style(ref, scratch.style) == 0 then
       C.ghostty_cell_get(scratch.cell[0], k.CellData.WIDE, scratch.i32)
       local w, text = scratch.i32[0], ' '
@@ -441,8 +444,8 @@ function M:write(data)
 end
 
 function M:resize(rows, cols)
+  if C.ghostty_terminal_resize(self.t, cols, rows, 1, 1) ~= 0 then return end
   self.rows, self.cols = rows, cols
-  C.ghostty_terminal_resize(self.t, cols, rows, 1, 1)
   self:_set_anchor(self:_history_count()) -- history was rewrapped: start from here
   self.lines, self.dims = {}, {}
   self:_update()
