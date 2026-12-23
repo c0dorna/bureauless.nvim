@@ -2,8 +2,8 @@
 
 **Claude Code without the terminal bureaucracy.**
 
-[![tests](https://github.com/paulo-granthon/bureauless.nvim/actions/workflows/tests.yml/badge.svg)](https://github.com/paulo-granthon/bureauless.nvim/actions/workflows/tests.yml)
-[![claude-code compatibility](https://github.com/paulo-granthon/bureauless.nvim/actions/workflows/compat.yml/badge.svg)](https://github.com/paulo-granthon/bureauless.nvim/actions/workflows/compat.yml)
+[![tests](https://github.com/c0dorna/bureauless.nvim/actions/workflows/tests.yml/badge.svg)](https://github.com/c0dorna/bureauless.nvim/actions/workflows/tests.yml)
+[![claude-code compatibility](https://github.com/c0dorna/bureauless.nvim/actions/workflows/compat.yml/badge.svg)](https://github.com/c0dorna/bureauless.nvim/actions/workflows/compat.yml)
 
 <sub>Claude Code in a dedicated Neovim buffer, not a terminal buffer.</sub>
 
@@ -59,13 +59,13 @@ Claude's own interface keeps running and keeps its own keys, but what you look a
 With lazy.nvim:
 
 ```lua
-{ 'paulo-granthon/bureauless.nvim', cmd = { 'BL', 'Bureauless' }, opts = {} }
+{ 'c0dorna/bureauless.nvim', cmd = { 'BL', 'Bureauless' }, opts = {} }
 ```
 
 With Neovim's own `vim.pack`:
 
 ```lua
-vim.pack.add({ 'https://github.com/paulo-granthon/bureauless.nvim' })
+vim.pack.add({ 'https://github.com/c0dorna/bureauless.nvim' })
 ```
 
 `require('bureauless').setup({ ... })` is only needed to change the defaults (see [Configuration](#configuration)).
