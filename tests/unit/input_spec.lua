@@ -41,17 +41,21 @@ return {
   ['plan: cursor move only'] = function(t)
     t.eq(K.left:rep(3), input.plan('abcdef', 6, 'abcdef', 3))
   end,
-  ['plan: text put at once goes as a paste'] = function(t)
-    local old, new = 'ab', 'a\none\ntwo\nb'
-    local k = input.plan(old, 1, new, 8)
+  ['plan: text goes as a paste only when it was pasted'] = function(t)
+    local old, new, pasted = 'ab', 'a\none\ntwo\nb', function() return true end
+    local k = input.plan(old, 1, new, 8, pasted)
     t.ok(k:find('^\27%[200~[^\27]+\27%[201~'), k)
     t.eq({ new, 8 }, { apply(old, 1, k) })
-    t.eq(false, input.has_paste(input.plan('ab', 1, 'a\nb', 2))) -- a line break on its own
-    t.ok(input.has_paste(input.plan('', 0, ('x'):rep(17), 17)))
-    t.eq(false, input.has_paste(input.plan('', 0, ('x'):rep(16), 16)))
-    t.eq(false, input.may_fold(input.plan('', 0, 'one\ntwo', 7)))
-    t.ok(input.may_fold(input.plan('', 0, 'one\ntwo\nthree', 13)))
-    t.ok(input.may_fold(input.plan('', 0, ('x'):rep(801), 801)))
+    t.eq(false, input.has_paste(input.plan(old, 1, new, 8)), 'many lines typed or edited at once')
+    t.eq(false, input.has_paste(input.plan('', 0, ('x'):rep(17), 17)))
+    local seen
+    input.plan('a', 1, 'a' .. ('x'):rep(17), 18, function(text) seen = text end)
+    t.eq(('x'):rep(17), seen, 'asked about the text put in')
+    t.eq(false, input.has_paste(input.plan('ab', 1, 'a\nb', 2, pasted)), 'a line break on its own')
+    t.eq(false, input.has_paste(input.plan('', 0, ('x'):rep(16), 16, pasted)))
+    t.eq(false, input.may_fold(input.plan('', 0, 'one\ntwo', 7, pasted)))
+    t.ok(input.may_fold(input.plan('', 0, 'one\ntwo\nthree', 13, pasted)))
+    t.ok(input.may_fold(input.plan('', 0, ('x'):rep(801), 801, pasted)))
     t.eq(1, input.folds('a [Pasted text #2 +29 lines] [b]'))
   end,
   ['a placeholder for a paste is one character'] = function(t)

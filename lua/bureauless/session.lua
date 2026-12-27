@@ -62,6 +62,15 @@ Session.__index = Session
 
 local M = { by_buf = {} }
 
+-- Pastes from the terminal (<C-S-v>, a middle click) arrive through vim.paste: note them for
+-- the session whose buffer takes them. Wrapped once, whatever the reloads.
+vim._bureauless_paste = vim._bureauless_paste or vim.paste
+vim.paste = function(lines, phase)
+  local s = M.by_buf[api.nvim_get_current_buf()]
+  if s then s.pasted = true end
+  return vim._bureauless_paste(lines, phase)
+end
+
 local hide_cursor -- defined further down
 
 local function termcodes(s) return api.nvim_replace_termcodes(s, true, false, true) end
@@ -1371,12 +1380,24 @@ function Session:sync()
     end
   end
   local cur = rel and input.offset(lines, rel, col) or math.min(self.lkl, input.len(new))
-  local k = input.plan(self.shadow, self.claude_cur, new, cur)
-  self.shadow, self.claude_cur, self.lkl = new, cur, cur
+  local k = input.plan(self.shadow, self.claude_cur, new, cur, function(text) return self:was_pasted(text) end)
+  self.shadow, self.claude_cur, self.lkl, self.pasted = new, cur, cur, nil
   -- Claude may fold the paste into a placeholder, which the buffer takes over once shown
   if input.has_paste(k) then self.stale = true end
   if input.may_fold(k) then self.hold = { paste = true } end
   self:send(k)
+end
+
+--- Whether `text`, put into the prompt at once, came from a paste: one from the terminal
+--- (see `vim.paste` below), or a register put with p, P or <C-r>.
+function Session:was_pasted(text)
+  if self.pasted then return true end
+  local function trim(x) return (x:gsub('^\n+', ''):gsub('\n+$', '')) end
+  text = trim(text)
+  for _, reg in ipairs({ '"', '0', '-', vim.v.register }) do
+    local put = trim(vim.fn.getreg(reg))
+    if #put > 0 and (text:find(put, 1, true) or put:find(text, 1, true)) then return true end
+  end
 end
 
 --- Something moved the cursor while typing into a dialog, such as an auto-pairs plugin

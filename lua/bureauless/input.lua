@@ -393,8 +393,9 @@ end
 
 --- Keystrokes that make Claude's prompt go from `old` (cursor `old_cur`) to `new`
 --- (cursor `new_cur`). Offsets are in characters. Only the changed middle is retyped.
+--- @param pasted? fun(text: string): boolean? whether the text put in was pasted
 --- @return string keys
-function M.plan(old, old_cur, new, new_cur)
+function M.plan(old, old_cur, new, new_cur, pasted)
   local a, b = M.chars(old), M.chars(new)
   local p = 0
   while p < #a and p < #b and a[p + 1] == b[p + 1] do p = p + 1 end
@@ -406,9 +407,9 @@ function M.plan(old, old_cur, new, new_cur)
     keys[#keys + 1] = move(old_cur, del_end)
     keys[#keys + 1] = M.KEY.backspace:rep(del_end - p)
     local text = typed(b, p + 1, #b - s)
-    -- Many characters at once were put or pasted: Claude gets them as a paste, which it
-    -- folds into a placeholder when large, as it does in a terminal.
-    if #text > PASTE_MIN or text:find('\n.') then text = PASTE[1] .. text .. PASTE[2] end
+    -- Pasted text goes as a paste, which Claude folds into a placeholder when large, as it
+    -- does in a terminal. Typed or edited text never does, however much changed at once.
+    if (#text > PASTE_MIN or text:find('\n.')) and pasted and pasted(text) then text = PASTE[1] .. text .. PASTE[2] end
     keys[#keys + 1] = text
     old_cur = #b - s
   end

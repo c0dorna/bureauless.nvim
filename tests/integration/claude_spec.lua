@@ -306,6 +306,21 @@ return {
     t.ok(vim.wait(3000, function() return session.region ~= nil end, 50), 'still open')
     t.eq('', wait_prompt(''))
   end,
+  ['7o2 many lines typed or block-edited stay text, a put of them is a paste'] = function(t)
+    setup(t)
+    feed('ione<C-j>two<C-j>three<C-j>four<C-j>five<Esc>')
+    t.eq('one\ntwo\nthree\nfour\nfive', wait_prompt('one\ntwo\nthree\nfour\nfive'))
+    api.nvim_win_set_cursor(0, { session.region.start + 1, 0 })
+    feed('<C-v>4jIx<Esc>')
+    t.eq('xone\nxtwo\nxthree\nxfour\nxfive', wait_prompt('xone\nxtwo\nxthree\nxfour\nxfive'))
+    vim.fn.setreg('"', { 'a1', 'a2', 'a3', 'a4', 'a5' }, 'l')
+    api.nvim_win_set_cursor(0, { session.region.start + 5, 0 })
+    feed('p')
+    t.ok(vim.wait(5000, function() return (claude_prompt() or ''):find('[Pasted text', 1, true) ~= nil end, 50), claude_prompt())
+    for _ = 1, 7 do feed('dd') end
+    feed('cc<Esc>')
+    t.eq('', wait_prompt(''))
+  end,
   ['7o a large paste is folded as in Claude and sent whole'] = function(t)
     setup(t)
     local lines = {}
