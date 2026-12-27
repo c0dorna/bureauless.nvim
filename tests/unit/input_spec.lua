@@ -149,6 +149,13 @@ return {
   ['plan: control characters are not typed as keys'] = function(t)
     t.eq('a\tb\nc', input.plan('', 0, 'a\27\tb\nc\3', 7):gsub(K.newline, '\n'):gsub('\27%[[CD]', ''):gsub('\27%[20[01]~', ''))
   end,
+  ['dialog_id: a prompt box Claude keeps under a panel is not the panel'] = function(t)
+    local R = ('─'):rep(20)
+    local rows = { '❯ /usage', R, '  Settings  Usage', '  Session', '  ←/→ to switch · esc to close', R, '❯ ', R,
+      '  ⏸ manual mode on · 2 shells', '      this command will move to the background' }
+    t.eq('  Settings  Usage', input.dialog_id(rows, 20))
+    t.eq({ '  Resume session', 1 }, { input.dialog_id({ R, '  Resume session', '  ❯ 1. one', '    2. two' }, 20) })
+  end,
   ['dialog_id: title under the lowest rule, digits ignored'] = function(t)
     local R = ('─'):rep(20)
     t.eq('  Resume session ( of )', input.dialog_id({ 'x', R, '', '  Resume session (3 of 48)', '  ⌕' }, 20))

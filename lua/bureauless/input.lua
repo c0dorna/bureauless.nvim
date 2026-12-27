@@ -110,8 +110,15 @@ end
 --- Row above the dialog on screen: the lowest horizontal rule with anything under it.
 --- Also returns the first non-blank row under it. Both 1-based.
 local function dialog_top(rows, cols)
-  local below
-  for r = #rows, 1, -1 do
+  local below, last = nil, #rows
+  -- A prompt box Claude keeps drawn under a panel (while it is busy) is not part of it.
+  local rule = function(r) return is_rule(rows[r], cols) or is_title_rule(rows[r], cols) end
+  local b = last
+  while b > 1 and not rule(b) do b = b - 1 end
+  local t = b - 1
+  while t > 1 and not rule(t) do t = t - 1 end
+  if t > 1 and t < b - 1 and rows[t + 1]:find('^❯') and not rows[t + 1]:find('^❯%s*%d+%.') then last = t - 1 end
+  for r = last, 1, -1 do
     if is_rule(rows[r], cols) or is_title_rule(rows[r], cols) then
       if below then return r, below end
     elseif rows[r]:find('%S') then
