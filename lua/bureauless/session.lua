@@ -84,7 +84,7 @@ function M.open(args, prev)
   local opts = config.options
   args = vim.deepcopy(args or {})
   local self = setmetatable({
-    opts = opts, hist_n = 0, hist = {}, live = {}, name = '', pending_sb = {}, queue = {}, last_send = 0,
+    opts = opts, hist_n = 0, hist = {}, hist_hl = {}, live = {}, name = '', pending_sb = {}, queue = {}, last_send = 0,
     fields = {}, saved = {}, typed = {}, region_key = 'prompt',
     waiting = {}, shadow = '', claude_cur = 0, lkl = 0, dirty_edit = false, args = args,
     sent = {}, extra_rows = 0,
@@ -461,16 +461,28 @@ local function line_sig(line)
   return table.concat(t, '\0')
 end
 
-function Session:paint(row, line)
-  for _, run in ipairs(line.runs or {}) do
-    local group = highlight.group(run[3])
-    if group then
-      api.nvim_buf_set_extmark(self.buf, ns_hl, row, run[1], { end_col = run[2], hl_group = group })
-    end
-    if run[3].url then
-      api.nvim_buf_set_extmark(self.buf, ns_link, row, run[1], { end_col = run[2], url = run[3].url })
-    end
+--- A line's highlights and links as one string, the form the history keeps them in: the
+--- garbage collector never looks inside a string, so a long history costs it nothing.
+local function pack(runs)
+  local out = {}
+  for _, run in ipairs(runs or {}) do
+    local group, url = highlight.group(run[3]), run[3].url
+    if group or url then out[#out + 1] = ('%d\0%d\0%s\0%s\1'):format(run[1], run[2], group or '', url or '') end
   end
+  return table.concat(out)
+end
+
+--- Puts the highlights and links of `pack` on a buffer row.
+function Session:paint_packed(row, packed)
+  for s, e, group, url in packed:gmatch('(%d+)%z(%d+)%z([^%z]*)%z([^\1]*)\1') do
+    s, e = tonumber(s), tonumber(e)
+    if group ~= '' then api.nvim_buf_set_extmark(self.buf, ns_hl, row, s, { end_col = e, hl_group = group }) end
+    if url ~= '' then api.nvim_buf_set_extmark(self.buf, ns_link, row, s, { end_col = e, url = url }) end
+  end
+end
+
+function Session:paint(row, line)
+  self:paint_packed(row, pack(line.runs))
   if line.prefix then
     api.nvim_buf_set_extmark(self.buf, ns_prefix, row, 0, {
       virt_text = line.prefix, virt_text_pos = 'inline', right_gravity = false,
@@ -680,17 +692,17 @@ end
 function Session:drop_overlap(texts)
   local before = math.min(self.grown.hist_n, self.hist_n)
   local drawn = {}
-  for i = before + 1, self.hist_n do drawn[#drawn + 1] = self.hist[i].text end
+  for i = before + 1, self.hist_n do drawn[#drawn + 1] = self.hist[i] end
   vim.list_extend(drawn, texts)
   for n = math.min(before, #drawn), 1, -1 do
     local blank, i = true, 1
-    while i <= n and self.hist[before - n + i].text == drawn[i] do
+    while i <= n and self.hist[before - n + i] == drawn[i] do
       blank = blank and not drawn[i]:find('%S')
       i = i + 1
     end
     if i > n and not blank then
       api.nvim_buf_set_lines(self.buf, before - n, before, false, {})
-      for k = before + 1, self.hist_n + n do self.hist[k - n] = self.hist[k] end
+      for k = before + 1, self.hist_n + n do self.hist[k - n], self.hist_hl[k - n] = self.hist[k], self.hist_hl[k] end
       self.hist_n = self.hist_n - n
       return true
     end
@@ -713,13 +725,13 @@ function Session:fill_gap(texts)
   if not first or moved < 0 or first - 1 <= moved then return end
   -- What is above the first drawn line is known from before, so all from the gap on is replaced.
   local base, same = self.shrunk.hist_n, 0
-  while same < moved and self.hist[base + same + 1].text == old[same + 1].text do same = same + 1 end
+  while same < moved and self.hist[base + same + 1] == old[same + 1].text do same = same + 1 end
   local lines = {}
   for i = same + 1, first - 1 do lines[#lines + 1] = { text = old[i].text, runs = old[i].runs } end
   api.nvim_buf_set_lines(self.buf, base + same, self.hist_n, false, vim.tbl_map(function(l) return l.text end, lines))
   clear(self.buf, base + same, base + same + #lines)
   for i, line in ipairs(lines) do
-    self.hist[base + same + i] = line
+    self.hist[base + same + i], self.hist_hl[base + same + i] = line.text, pack(line.runs)
     self:paint(base + same + i - 1, line)
   end
   self.hist_n = base + same + #lines
@@ -922,9 +934,9 @@ function Session:apply_history()
   if self.hist_damaged then
     -- An edit that started in the prompt box reached the conversation: put it back.
     self.hist_damaged = false
-    api.nvim_buf_set_lines(self.buf, 0, -1, false, vim.tbl_map(function(l) return l.text end, self.hist))
+    api.nvim_buf_set_lines(self.buf, 0, -1, false, self.hist)
     clear(self.buf, 0, -1)
-    for i, line in ipairs(self.hist) do self:paint(i - 1, line) end
+    for i, packed in ipairs(self.hist_hl) do self:paint_packed(i - 1, packed) end
     self.live = {}
   end
   if self.clear_hist or #self.pending_sb > 0 then
@@ -934,18 +946,18 @@ function Session:apply_history()
     if self.clear_hist then
       keep = 0
       while self.hist[keep + 1] and self.pending_sb[keep + 1]
-          and self.hist[keep + 1].text == self.pending_sb[keep + 1].text do keep = keep + 1 end
+          and self.hist[keep + 1] == self.pending_sb[keep + 1].text do keep = keep + 1 end
     end
     local skip = self.clear_hist and keep or 0
     local lines = {}
-    for i = keep + 1, old_n do self.hist[i] = nil end
+    for i = keep + 1, old_n do self.hist[i], self.hist_hl[i] = nil, nil end
     for i = skip + 1, #self.pending_sb do
       local line = self.pending_sb[i]
       lines[#lines + 1] = line.text
-      self.hist[keep + #lines] = { text = line.text, runs = line.runs }
+      self.hist[keep + #lines], self.hist_hl[keep + #lines] = line.text, pack(line.runs)
     end
     api.nvim_buf_set_lines(self.buf, keep, old_n, false, lines)
-    for i = 1, #lines do self:paint(keep + i - 1, self.hist[keep + i]) end
+    for i = 1, #lines do self:paint_packed(keep + i - 1, self.hist_hl[keep + i]) end
     self.hist_n, self.pending_sb, self.clear_hist = keep + #lines, {}, false
   end
 end
