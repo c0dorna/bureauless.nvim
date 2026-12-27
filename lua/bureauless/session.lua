@@ -94,7 +94,7 @@ function M.open(args, prev)
   args = vim.deepcopy(args or {})
   local self = setmetatable({
     opts = opts, hist_n = 0, hist = {}, hist_hl = {}, live = {}, name = '', pending_sb = {}, queue = {}, last_send = 0,
-    fields = {}, saved = {}, typed = {}, dialog_typed = '', region_key = 'prompt',
+    fields = {}, saved = {}, typed = {}, undos = {}, dialog_typed = '', region_key = 'prompt',
     waiting = {}, shadow = '', claude_cur = 0, lkl = 0, dirty_edit = false, args = args,
     sent = {}, extra_rows = 0,
   }, Session)
@@ -1380,12 +1380,54 @@ function Session:sync()
     end
   end
   local cur = rel and input.offset(lines, rel, col) or math.min(self.lkl, input.len(new))
+  if new ~= self.shadow and not self.undoing then self:checkpoint() end
   local k = input.plan(self.shadow, self.claude_cur, new, cur, function(text) return self:was_pasted(text) end)
   self.shadow, self.claude_cur, self.lkl, self.pasted = new, cur, cur, nil
   -- Claude may fold the paste into a placeholder, which the buffer takes over once shown
   if input.has_paste(k) then self.stale = true end
   if input.may_fold(k) then self.hold = { paste = true } end
   self:send(k)
+end
+
+--- The undo history of the prompt box or field being edited (Vim's own is off: the buffer is
+--- rewritten all the time).
+function Session:history()
+  local key = self.region and self.region.key or ''
+  self.undos[key] = self.undos[key] or { back = {}, fwd = {} }
+  return self.undos[key]
+end
+
+--- Before a change: keeps the text as an undo step, one per insert session or normal command.
+function Session:checkpoint()
+  local h = self:history()
+  if not self.step_open then h.back[#h.back + 1], h.fwd = { self.shadow, self.claude_cur }, {} end
+  self.step_open = api.nvim_get_mode().mode:find('^i') ~= nil
+end
+
+--- `u` (or `<C-r>` with `redo`) `n` times, from anywhere in the buffer: puts the text back and
+--- sends Claude the difference.
+function Session:undo(n, redo)
+  if not self.region then return end
+  self:sync()
+  local h = self:history()
+  local from, to = redo and h.fwd or h.back, redo and h.back or h.fwd
+  if #from == 0 then return self:echo(redo and 'Already at newest change' or 'Already at oldest change') end
+  local text, cur = self.shadow, self.claude_cur
+  for _ = 1, math.min(n, #from) do
+    to[#to + 1] = { text, cur }
+    text, cur = unpack(table.remove(from))
+  end
+  local lines = vim.split(text, '\n', { plain = true })
+  self.rendering = true
+  vim.bo[self.buf].modifiable = true
+  api.nvim_buf_set_lines(self.buf, self.region.start, self.region.start + self.region.count, false, lines)
+  self.region.count, self.rendering = #lines, false
+  local win, row, col = self:win(), input.position(lines, cur)
+  if win then pcall(api.nvim_win_set_cursor, win, { self.region.start + row + 1, col }) end
+  self.lkl, self.dirty_edit, self.undoing = cur, true, true
+  self:sync()
+  self.undoing = nil
+  self:update_modifiable()
 end
 
 --- Whether `text`, put into the prompt at once, came from a paste: one from the terminal
@@ -1489,7 +1531,7 @@ function Session:attach()
         self:set_dialog_insert(false)
         self:update_modifiable()
       end
-      self.guard, self.auto_inserted, self.mute = nil, nil, nil
+      self.guard, self.auto_inserted, self.mute, self.step_open = nil, nil, nil, nil
       hide_cursor(false)
     end,
   })
@@ -1687,7 +1729,7 @@ function M.ignore_motion() end
 
 -- Keys that change text, by how they read what follows them: nothing, a motion, a character.
 local EDIT_KEYS = {
-  n = { plain = { 'x', 'X', 's', 'S', 'D', 'C', 'R', 'p', 'P', 'J', '~', 'u', 'U', '.', '&', '<C-r>', '<C-a>', '<C-x>',
+  n = { plain = { 'x', 'X', 's', 'S', 'D', 'C', 'R', 'p', 'P', 'J', '~', 'U', '.', '&', '<C-a>', '<C-x>',
     '<Del>', 'gp', 'gP', 'gJ' },
     motion = { 'c', 'd', '>', '<lt>', '=', '!', 'gq', 'gw', 'gu', 'gU', 'g~', 'g?' }, char = { 'r', 'gr' } },
   x = { plain = { 'c', 'd', 'x', 'X', 's', 'S', 'D', 'C', 'R', 'p', 'P', 'J', '~', 'u', 'U', 'I', 'A', '>', '<lt>', '=',
@@ -1787,7 +1829,7 @@ function Session:submit()
   end
   self.submitted = self.shadow:gsub('%s', '')
   self.sent[self.submitted] = self.shadow
-  self.shadow, self.claude_cur, self.lkl = '', 0, 0
+  self.shadow, self.claude_cur, self.lkl, self.undos.prompt = '', 0, 0, nil
   -- Not left to `flush`, which may wait for a frame: until then the sent text would still be
   -- here, and one more character would make it a new prompt.
   self.rendering = true
@@ -1825,6 +1867,20 @@ function Session:keymaps()
     map('n', k, function() self:enter_insert(k) end)
   end
 
+  -- gg and G stay in the prompt box, a count being a line of it.
+  for lhs, last in pairs({ gg = false, G = true }) do
+    map('n', lhs, function()
+      local r, n = self.region, vim.v.count
+      if not r then return vim.cmd('normal! ' .. (n > 0 and n or '') .. lhs) end
+      local row = r.start + (n > 0 and math.min(n, r.count) or last and r.count or 1)
+      local line = api.nvim_buf_get_lines(self.buf, row - 1, row, false)[1] or ''
+      api.nvim_win_set_cursor(0, { row, #line:match('^%s*') })
+    end)
+  end
+  if o.conversation_top then map('n', o.conversation_top, function() vim.cmd('normal! gg') end) end
+  if o.conversation_bottom then map('n', o.conversation_bottom, function() vim.cmd('normal! G') end) end
+  map('n', 'u', function() self:undo(vim.v.count1) end)
+  map('n', '<C-r>', function() self:undo(vim.v.count1, true) end)
   map('n', 'gi', function() self:enter_insert('i') end)
   map('n', 'gI', function() self:enter_insert('I') end)
   -- Looking up the word under the cursor has nothing to look in here.

@@ -95,6 +95,11 @@ Normal mode ~
   a A i I o O           Insert in the prompt box, from the last known
                         position when the cursor is elsewhere.
   <CR>                  Open the link under the cursor.
+  u <C-r>               Undo and redo changes to the prompt, one step per
+                        insert or normal command.
+  gg G                  First and last line of the prompt box.
+  \g \G                 First and last line of the conversation
+                        (`conversation_top`, `conversation_bottom`).
   <C-c>                 Interrupt Claude, close a dialog.
   <S-Tab> <M-p> <M-t>   Passed to Claude (mode cycle, model picker,
                         thinking).

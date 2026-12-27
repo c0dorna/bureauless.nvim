@@ -94,6 +94,9 @@ Mappings you made for terminal mode work in insert mode here too, as in a termin
 |---|---|---|
 | normal | `a` `A` `i` `I` `o` `O` | Insert in the prompt box, from the last known position when the cursor is elsewhere |
 | normal | `<CR>` | Open the link under the cursor, otherwise the normal `<CR>` |
+| normal | `u` `<C-r>` | Undo and redo changes to the prompt, one step per insert or normal command, from anywhere in the buffer |
+| normal | `gg` `G` | First and last line of the prompt box (a count picks a line of it) |
+| normal | `\g` `\G` | First and last line of the conversation (`conversation_top`, `conversation_bottom`) |
 | insert | `<CR>` | Send the prompt, confirm in a dialog |
 | insert | `<Up>` `<Down>` | Move in the prompt; on its first or last line, recall Claude's prompt history. In a dialog, pick an option |
 | normal, insert | `<C-c>` | Interrupt Claude, close a dialog |
@@ -155,6 +158,7 @@ require('bureauless').setup({
       ['<C-Left>'] = 'word_start', ['<M-Left>'] = 'word_start', ['<M-b>'] = 'word_start',
       ['<M-BS>'] = 'delete_word_start', ['<M-d>'] = 'delete_word_end',
     },
+    conversation_top = '\\g', conversation_bottom = '\\G',
     interrupt = '<C-c>',
     esc_interrupts = false, -- also interrupt with <Esc> in normal mode
     passthrough = {

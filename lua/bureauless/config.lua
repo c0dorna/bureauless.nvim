@@ -52,6 +52,9 @@ M.defaults = {
       ['<M-BS>'] = 'delete_word_start',
       ['<M-d>'] = 'delete_word_end',
     },
+    --- Normal mode: first and last line of the conversation (`gg` and `G` stay in the prompt box).
+    conversation_top = '\\g',
+    conversation_bottom = '\\G',
     --- Any mode: interrupt Claude (sends Esc to it).
     interrupt = '<C-c>',
     --- Normal mode <Esc> also interrupts Claude when true.
