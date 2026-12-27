@@ -692,6 +692,9 @@ return {
   end,
   ['9c panels opened by a command take keys at once'] = function(t)
     setup(t)
+    -- From 2.1.358 a panel opened while a command still runs is drawn above the prompt box:
+    -- wait for the one left by the test before
+    t.ok(vim.wait(30000, function() return not h.screen():find('move to the background', 1, true) end, 100), h.screen())
     -- keys typed in one stay in insert mode, as they come from a user
     local function open(cmd, title)
       feed('i/' .. cmd .. ' <Esc>')
