@@ -59,7 +59,8 @@ local function start(t, opts, args)
       { cmd = { 'bash', '-c', script }, env = { LOG = log }, auto_insert = false }, opts))
     S = require('bureauless').open(args)
   ]], root, SCRIPT, log, opts or vim.empty_dict(), args or {})
-  t.ok(vim.wait(5000, function() return e.lua('return S.region ~= nil or S.dialog') end, 20), 'no prompt box')
+  -- a dialog with a title, as a blank screen while the script starts also counts as a dialog
+  t.ok(vim.wait(5000, function() return e.lua('return S.region ~= nil or S.where ~= nil') end, 20), 'no prompt box')
   return e
 end
 
