@@ -13,7 +13,7 @@ options() { draw "chat\r\n$rule\r\n $1\r\n\r\n❯ 1. Yes\r\n  2. No\r\n\r\nEsc t
 search() { draw "chat\r\n$rule\r\n Search\r\n\r\n ⌕ \r\n\r\nEsc to cancel\033[5;4H\033[?25h"; }
 panel() { draw "$1\r\n\r\nfooter esc to close\033[1;3H\033[?25l"; }
 busy() { draw "chat\r\n$rule\r\n❯ \r\n$rule\r\n  mode · esc to interrupt\033[3;3H\033[?25h"; }
-if [ "$0" = --resume ]; then options 'Resume?'; else prompt; fi # as `claude --resume`
+case " $0 $* " in *' --resume '*) options 'Resume?' ;; *' trust '*) options 'Trust this folder?' ;; *) prompt ;; esac # as `claude --resume`, or a first start in a folder
 while IFS= read -rsn1 k; do
   case $k in
     P) prompt ;; N) busy ;; X) options 'First?' ;; Y) options 'Second?' ;; S) search ;;
@@ -108,6 +108,11 @@ return {
     e.screen('P')
     t.eq('i', e.mode(), 'not switched, so not switched back')
   end, { auto_insert = true }, { '--resume' }),
+  ['auto_insert: a dialog Claude starts with takes keys at once'] = with(function(t, e)
+    t.eq('i', wait_mode(e, 'i'), 'the trust dialog opens with')
+    e.keys('2')
+    t.eq('2', e.sent())
+  end, { auto_insert = true }, { 'trust' }),
   [':Bureauless debug writes a report of the screen, the state and recent traffic'] = with(function(t, e)
     e.keys('ihi')
     e.screen('X')
