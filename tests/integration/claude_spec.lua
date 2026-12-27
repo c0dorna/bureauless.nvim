@@ -591,6 +591,54 @@ return {
     feed('dd')
     t.eq('', wait_prompt(''))
   end,
+  ['9 typing a letter in a question goes to its free text option, edited like the prompt'] = function(t)
+    setup(t)
+    fake.on('ask again', { { tool = 'AskUserQuestion', input = { questions = { { question = 'Favourite fruit?',
+      header = 'Fruit', multiSelect = false, options = { { label = 'Apple', description = 'Crisp' },
+        { label = 'Pear', description = 'Soft' } } } } } } })
+    feed('iask again<CR><Esc>')
+    t.ok(vim.wait(20000, function() return session.selected ~= nil end, 50), 'no question appeared')
+    vim.wait(1200) -- a dialog Claude opens by itself ignores keys for a moment
+    feed('imango<Esc>')
+    t.ok(vim.wait(3000, function() return session.region and session.region.field end, 50), 'the option was not taken as a field')
+    t.eq('mango', session:region_lines()[1])
+    feed('A smoothie<Esc>')
+    feed('0cwbanana<Esc>')
+    t.ok(vim.wait(3000, function()
+      local rows = {}
+      for r = 0, session.vt.rows - 1 do rows[#rows + 1] = session.vt:row(r).text end
+      return table.concat(rows, '\n'):find('banana smoothie', 1, true) ~= nil
+    end, 50), 'Claude did not get the edit')
+    t.eq('banana smoothie', session:region_lines()[1])
+    session:send('\27', true)
+    t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
+    session:goto_lkl(0)
+    feed('dd')
+    feed('cc<Esc>')
+    t.eq('', wait_prompt(''))
+  end,
+  ['9 the text added to a permission prompt edits like the prompt, without its label'] = function(t)
+    setup(t)
+    local file = vim.fn.tempname()
+    fake.on('amend this', { { tool = 'Bash', input = { command = 'touch ' .. file, description = 'Create a file' } } })
+    feed('iamend this<CR><Esc>')
+    t.ok(vim.wait(20000, function() return session.dialog and session.selected ~= nil end, 50), 'no permission prompt')
+    vim.wait(1200)
+    feed('i<Tab><Esc>', 800) -- "tab to amend": the first option takes a text after its label
+    feed('iuse ls<Esc>')
+    t.ok(vim.wait(3000, function() return session.region and session.region.field end, 50), 'the text was not taken as a field')
+    t.eq('use ls', session:region_lines()[1])
+    feed('0cwrun<Esc>')
+    t.ok(vim.wait(3000, function() return h.screen():find('Yes, run ls', 1, true) ~= nil end, 50), h.screen())
+    t.eq('run ls', session:region_lines()[1])
+    session:send('\27', true)
+    vim.wait(800)
+    session:send('\27', true)
+    t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
+    t.eq(0, vim.fn.filereadable(file), 'the command must not have run')
+    session:goto_lkl(0)
+    feed('cc<Esc>')
+  end,
   ['9a a permission prompt waits for the draft, then takes the answer'] = function(t)
     setup(t)
     local file = vim.fn.tempname()
@@ -649,7 +697,7 @@ return {
       feed('i/' .. cmd .. ' <Esc>')
       feed('i<CR><Esc>', 0)
       t.ok(vim.wait(8000, function() return session.dialog and session.where == 'dialog' end, 20), cmd .. ': ' .. vim.inspect(session.where))
-      t.ok((session.dialog_title or ''):find(title, 1, true), session.dialog_title)
+      t.ok((session.dialog_title or ''):find(title, 1, true), tostring(session.dialog_title) .. h.screen())
     end
     local function close()
       for _ = 1, 4 do

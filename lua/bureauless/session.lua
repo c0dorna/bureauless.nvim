@@ -85,7 +85,7 @@ function M.open(args, prev)
   args = vim.deepcopy(args or {})
   local self = setmetatable({
     opts = opts, hist_n = 0, hist = {}, hist_hl = {}, live = {}, name = '', pending_sb = {}, queue = {}, last_send = 0,
-    fields = {}, saved = {}, typed = {}, region_key = 'prompt',
+    fields = {}, saved = {}, typed = {}, dialog_typed = '', region_key = 'prompt',
     waiting = {}, shadow = '', claude_cur = 0, lkl = 0, dirty_edit = false, args = args,
     sent = {}, extra_rows = 0,
   }, Session)
@@ -526,8 +526,9 @@ local function dialog_name(id)
 end
 
 --- What is editable on Claude's screen: the prompt box, or the focused free text option
---- of a dialog. An option only counts once it was seen empty with the cursor at its
---- start: some have a label Claude types after, which cannot be edited.
+--- of a dialog. An option's text starts where the cursor was when it was seen empty (only a
+--- placeholder after it), or where what was just typed into the dialog starts (a letter
+--- typed on another option moves there). A label before that ("Yes, ") is not editable.
 function Session:locate(texts, crow, ccol)
   local vt = self.vt
   -- A prompt taller than the screen has its top scrolled off.
@@ -545,10 +546,14 @@ function Session:locate(texts, crow, ccol)
   reg = input.find_field(texts, crow, ccol, known)
   if not reg then return nil end
   if not known[reg.num] then
-    local empty = crow == reg.first and ccol == reg.prefix and (vt:cell_dim(crow, ccol)
-      or not vim.fn.strcharpart(texts[crow + 1], reg.prefix):find('%S'))
-    if not empty then return nil end
-    known[reg.num] = reg.prefix
+    if crow ~= reg.first then return nil end
+    local row, typed = texts[crow + 1], self.dialog_typed
+    local before = vim.fn.strcharpart(row, reg.prefix, ccol - reg.prefix)
+    local start = (vt:cell_dim(crow, ccol) or not vim.fn.strcharpart(row, ccol):find('%S')) and ccol
+    -- after typing, only once all of it is drawn
+    if typed ~= '' then start = vim.endswith(before, typed) and ccol - vim.fn.strchars(typed) or nil end
+    if not start then return nil end
+    known[reg.num], reg.prefix = start, start
     self.fields[name] = known
   end
   reg.field, reg.id, reg.key = true, id, name .. reg.num
@@ -1049,6 +1054,7 @@ function Session:arrive(texts, inserting)
   self.guard = name and inserting and not expected and uv.now() + GUARD_MS or nil
   if where ~= 'prompt' then self:dialog_opened(expected) end
   self.where, self.dialog_title, self.command_at, self.expect_dialog = where, name, nil, nil
+  self.dialog_typed = ''
 end
 
 --- A dialog came up while in normal mode in Claude's window: answering it needs insert mode.
@@ -1117,6 +1123,7 @@ function Session:dialog_send(bytes, alone)
     -- No text field: Claude would take these two for arrow keys.
     if bytes == 'j' or bytes == 'k' then return end
   end
+  self.dialog_typed = bytes:find('%c') and '' or (self.dialog_typed or '') .. bytes
   self:send(bytes, alone)
 end
 
