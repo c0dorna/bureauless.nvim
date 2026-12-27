@@ -110,6 +110,9 @@ return {
   end, { auto_insert = true }, { '--resume' }),
   ['auto_insert: a dialog Claude starts with takes keys at once'] = with(function(t, e)
     t.eq('i', wait_mode(e, 'i'), 'the trust dialog opens with')
+    e.keys('1', 0)
+    t.eq('', e.sent(), 'a key already on its way must not answer it')
+    vim.wait(500)
     e.keys('2')
     t.eq('2', e.sent())
   end, { auto_insert = true }, { 'trust' }),

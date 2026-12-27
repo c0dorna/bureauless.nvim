@@ -1052,14 +1052,14 @@ function Session:arrive(texts, inserting)
 end
 
 --- A dialog came up while in normal mode in Claude's window: answering it needs insert mode.
---- One that Claude opened by itself ignores keys for a moment, unless it is the first screen
---- (the folder trust question): no keys were meant for anything else yet.
+--- One that Claude opened by itself ignores keys for a moment; on the first screen (the
+--- folder trust question) only for as long as keys typed before it could still be arriving.
 function Session:dialog_opened(expected)
   if not self.opts.auto_insert or self.auto_inserted then return end
   local win = self:win()
   if win ~= api.nvim_get_current_win() or api.nvim_get_mode().mode ~= 'n' then return end
   self.auto_inserted = true
-  if not expected and self.ready then self.mute = uv.now() + MUTE_MS end
+  if not expected then self.mute = uv.now() + (self.ready and MUTE_MS or GUARD_MS) end
   vim.schedule(function()
     if self.dialog and not self.region and api.nvim_get_current_buf() == self.buf
       and api.nvim_get_mode().mode == 'n' then
