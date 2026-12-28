@@ -168,6 +168,12 @@ local function split(s)
   s.box_top = nil
 end
 
+--- First line (1-based) of the box the cursor may stand on: the prompt's, or the dialog's
+--- below its border.
+local function box_first(s)
+  return math.min(s.region and s.region.start + 1 or s.box_top + 2, api.nvim_buf_line_count(s.buf))
+end
+
 --- Splits the session's window `win` into the pair; `win` becomes the box.
 function M.attach(s, win)
   sessions[s.buf] = s
@@ -188,6 +194,8 @@ function M.attach(s, win)
         vim.schedule(function()
           if valid(s.box_win) and api.nvim_get_current_win() == s.log_win then api.nvim_set_current_win(s.box_win) end
         end)
+      elseif cur == s.box_win and s.box_top and api.nvim_win_get_cursor(cur)[1] <= s.box_top + 1 then
+        api.nvim_win_set_cursor(cur, { box_first(s), 0 }) -- not on the border
       end
       mark(s)
     end,
@@ -306,7 +314,8 @@ function M.cross(s)
   -- the window left keeps its view: its cursor back inside its own part
   api.nvim_win_set_cursor(cur, { edge, 0 })
   if cur == s.box_win then M.pin(s) end
-  api.nvim_win_set_cursor(to, { math.min(row + 1, n), col })
+  local land = to == s.box_win and math.max(row + 1, box_first(s)) or row + 1 -- past the border
+  api.nvim_win_set_cursor(to, { math.min(land, n), land == row + 1 and col or 0 })
   api.nvim_set_current_win(to)
 end
 

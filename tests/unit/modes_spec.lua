@@ -244,6 +244,19 @@ return {
   ['a resumed session is an earlier conversation, never fresh'] = with(function(t, e)
     t.eq(true, e.lua('return S.prompted'))
   end, nil, { '--resume' }),
+  ['entering the box lands on the prompt, not on its border'] = with(function(t, e)
+    local function at() return e.lua('return { vim.api.nvim_get_current_win() == S.box_win, '
+      .. 'vim.api.nvim_win_get_cursor(0)[1] - 1 - S.region.start }') end
+    t.ok(e.lua('return S.log_win ~= nil'), 'no log window')
+    e.keys('<C-w>k')
+    e.lua('vim.api.nvim_win_set_cursor(S.box_win, { S.box_top + 1, 0 })') -- left on the border
+    e.keys('<C-w>j', 200)
+    t.eq({ true, 0 }, at())
+    e.keys('<C-w>k')
+    e.lua('vim.api.nvim_win_set_cursor(0, { S.box_top, 0 })') -- the log's last line
+    e.keys('j', 200)
+    t.eq({ true, 0 }, at())
+  end),
   ['<C-g> gives the prompt box the whole window, and gives it back'] = with(function(t, e)
     local function heights() return e.lua('return { vim.api.nvim_win_get_height(S.box_win), '
       .. 'require("bureauless.panes").height(S) }') end
