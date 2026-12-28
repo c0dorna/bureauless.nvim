@@ -58,10 +58,21 @@ end
 
 --- The frame of the focused one of the pair `win`, rows `top` to `last` (0-based) shown: as
 --- { row, col, end_col } for text, or { row, win_col, text, hl } for cells drawn over (inline
---- text, or past the text's end).
+--- text, or past the text's end). Marks of a row painted edge to edge carry `whole`.
 function M.frame(s, win, top, last)
   local out, lines = {}, api.nvim_buf_get_lines(s.buf, top, last + 1, false)
   local width = api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff
+  -- the box's frame ends at its second border (the prompt box's bottom one), not its footer
+  if win == s.box_win then
+    local borders = 0
+    for i, line in ipairs(lines) do
+      if line:find('^─') then borders = borders + 1 end
+      if borders == 2 then
+        lines, last = vim.list_slice(lines, 1, i), top + i - 1
+        break
+      end
+    end
+  end
   for i, line in ipairs(lines) do
     local row = top + i - 1
     local pre = prefix(s.buf, row)
@@ -69,8 +80,8 @@ function M.frame(s, win, top, last)
       -- the whole row: its text, then blanks to the edge (ephemeral marks cannot fill a row)
       local used = vim.fn.strdisplaywidth(line)
       for _, chunk in ipairs(pre) do used = used + vim.fn.strdisplaywidth(chunk[1]) end
-      if #line > 0 then out[#out + 1] = { row, col = 0, end_col = #line } end
-      if used < width then out[#out + 1] = { row, win_col = used, text = (' '):rep(width - used) } end
+      if #line > 0 then out[#out + 1] = { row, col = 0, end_col = #line, whole = true } end
+      if used < width then out[#out + 1] = { row, win_col = used, text = (' '):rep(width - used), whole = true } end
     end
     for _, c in ipairs({ 0, width - 1 }) do
       local at, done = 0, false
