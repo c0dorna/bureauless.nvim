@@ -13,10 +13,10 @@ end
 -- `:BL` talks to Claude: the words below are shorthands, anything else goes to `claude` as is.
 -- `:BL resume` also takes a conversation's position in Claude's list (0 is the newest) or title.
 local FLAGS = { resume = '--resume', r = '--resume', continue = '--continue' }
-local words = complete({ 'close', 'continue', 'resume' })
+local words = complete({ 'close', 'continue', 'exit', 'resume' })
 vim.api.nvim_create_user_command('BL', function(cmd)
   local args = cmd.fargs
-  if args[1] == 'close' and #args == 1 then return require('bureauless').close() end
+  if (args[1] == 'close' or args[1] == 'exit') and #args == 1 then return require('bureauless').close() end
   if FLAGS[args[1]] == '--resume' and args[2] and not args[2]:find('^-') then
     args = { '--resume', require('bureauless.resume').resolve(cmd.args:match('^%S+%s+(.-)%s*$')) }
   elseif FLAGS[args[1]] then
@@ -30,7 +30,7 @@ end, {
     if sub == 'resume' or sub == 'r' then return require('bureauless.resume').complete(lead, line) end
     return words(lead, line)
   end,
-  desc = 'Open Claude Code in the current window (close, resume, continue, or claude arguments)',
+  desc = 'Open Claude Code in the current window (close or exit, resume, continue, or claude arguments)',
 })
 
 -- `:Bureauless` is about the plugin itself.

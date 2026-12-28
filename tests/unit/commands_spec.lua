@@ -28,6 +28,7 @@ return {
     vim.cmd('BL --model haiku')
     vim.cmd('BL close the file') -- a prompt that starts with a subcommand word
     vim.cmd('BL close')
+    vim.cmd('BL exit')
     teardown()
     t.eq({
       { 'open', {} },
@@ -35,6 +36,7 @@ return {
       { 'open', { '--continue', '--model', 'haiku' } },
       { 'open', { '--model', 'haiku' } },
       { 'open', { 'close', 'the', 'file' } },
+      { 'close' },
       { 'close' },
     }, calls)
   end,
@@ -46,7 +48,7 @@ return {
     vim.notify = function(msg, _) warned = msg end
     vim.cmd('Bureauless')
     vim.notify = notify
-    t.eq({ 'BL', 'close', 'continue', 'resume' },
+    t.eq({ 'BL', 'close', 'continue', 'exit', 'resume' },
       vim.list_extend({ 'BL' }, vim.fn.getcompletion('BL ', 'cmdline')))
     t.eq({ 'reload' }, vim.fn.getcompletion('Bureauless re', 'cmdline'))
     t.eq({ 'health' }, vim.fn.getcompletion('Bureauless he', 'cmdline'))

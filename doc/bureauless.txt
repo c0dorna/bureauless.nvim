@@ -56,6 +56,8 @@ copied into the buffer with its colors and links.
                         the buffer and put back the buffer the window
                         showed before. See |bureauless-closing|.
 
+:BL exit                The same as `:BL close`.
+
                                                                  *:Bureauless*
 :Bureauless reload      Reload the plugin's Lua code and restart every open
                         session on it, in the same window and on the same
