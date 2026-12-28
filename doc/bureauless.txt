@@ -82,8 +82,9 @@ and in a question, permission prompt or menu the arrow keys pick an option
 and <CR> confirms.
 
                                                      *bureauless-auto-insert*
-A dialog that opens while Claude's window is in normal mode switches it to
-insert mode, and back to normal mode when it closes. Dialogs you open
+A new session starts in insert mode in the prompt box. A dialog that opens
+while Claude's window is in normal mode switches it to insert mode, and back
+to normal mode when it closes. Dialogs you open
 yourself (a `/` command's panel, the picker of `:BL resume`) take keys at
 once; ones Claude opens by itself ignore keys for a second, except `:`.
 Set `auto_insert = false` to keep the mode as it is.
@@ -175,7 +176,7 @@ the session back into a buffer.
       on_close = nil,        -- function(win, empty)
       on_split = nil,        -- function(win)
       env = {},              -- extra environment for Claude
-      auto_insert = true,    -- insert mode for dialogs, see above
+      auto_insert = true,    -- insert mode on start and for dialogs
       terminal_maps = true,  -- true, false or a list of keys
       keys = { ... },        -- see the README for the full table
     })

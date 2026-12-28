@@ -805,6 +805,7 @@ function Session:flush()
   local reg = self:locate(texts, crow, ccol)
   local old = self.region
   if reg then
+    if not self.ready and not reg.field then self:started() end
     self.no_region_since, self.ready = nil, true
     if not reg.field then
       -- the list of commands takes the footer's place
@@ -1093,6 +1094,16 @@ function Session:dialog_opened(expected)
     if self.dialog and not self.region and api.nvim_get_current_buf() == self.buf
       and api.nvim_get_mode().mode == 'n' then
       self:enter_insert('i')
+    end
+  end)
+end
+
+--- The prompt box shows for the first time: a new session is for typing at once.
+function Session:started()
+  if not self.opts.auto_insert then return end
+  vim.schedule(function()
+    if self.region and self:win() == api.nvim_get_current_win() and api.nvim_get_mode().mode == 'n' then
+      self:enter_insert('A')
     end
   end)
 end

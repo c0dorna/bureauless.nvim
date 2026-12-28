@@ -79,7 +79,15 @@ local function wait_mode(e, mode)
 end
 
 return {
+  ['auto_insert: a new session starts in insert mode in the prompt box'] = with(function(t, e)
+    t.eq('i', wait_mode(e, 'i'))
+    e.keys('hi', 300)
+    t.eq('hi', e.lua('return table.concat(S:region_lines(), "\\n")'))
+  end, { auto_insert = true }),
   ['auto_insert: a dialog from Claude goes to insert mode, deaf for a moment'] = with(function(t, e)
+    t.eq('i', wait_mode(e, 'i')) -- as it starts
+    e.keys('<Esc>')
+    t.eq('n', wait_mode(e, 'n'))
     e.screen('V')
     t.eq('i', wait_mode(e, 'i'))
     e.keys('1')
