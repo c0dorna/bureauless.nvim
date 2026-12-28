@@ -958,8 +958,10 @@ return {
     session:send('\27', true)
     t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
     t.eq(0, vim.fn.filereadable(file), 'the command must not have run')
+    vim.wait(3000, function() return not session.hold end, 50) -- Claude puts the canceled text back first
     session:goto_lkl(0)
     feed('cc<Esc>')
+    t.eq('', wait_prompt(''))
   end,
   ['9a a permission prompt waits for the draft, then takes the answer'] = function(t)
     setup(t)
