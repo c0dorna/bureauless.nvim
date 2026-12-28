@@ -531,13 +531,15 @@ local function clear(buf, first, last)
 end
 
 --- A copy of a screen row with the three bytes at `at` ("esc") replaced by `key`.
-local function rekey(line, at, key)
-  local grow, text = #key - 3, line.text
-  local tail = text:sub(at + 3)
+local function rekey(line, at, key, len)
+  len = len or 3
+  local grow, text = #key - len, line.text
+  local tail = text:sub(at + len)
   if tail:find(' │$') then tail = tail:gsub((' '):rep(math.max(grow, 0)) .. '│$', '│') end -- keep the border in place
   local runs = {}
   for i, run in ipairs(line.runs or {}) do
-    runs[i] = { run[1] >= at + 2 and run[1] + grow or run[1], run[2] >= at + 2 and run[2] + grow or run[2], run[3] }
+    local past = at + len - 1
+    runs[i] = { run[1] >= past and run[1] + grow or run[1], run[2] >= past and run[2] + grow or run[2], run[3] }
   end
   text = text:sub(1, at - 1) .. key .. tail
   for _, run in ipairs(runs) do run[1], run[2] = math.min(run[1], #text), math.min(run[2], #text) end
@@ -880,6 +882,7 @@ function Session:flush()
   -- Claude's "esc" is another key here: <Esc> only leaves insert mode
   local interrupt = self.opts.keys.interrupt
   local hints = interrupt and input.esc_hints(texts, vt.cols) or {}
+  local maximize = self.opts.keys.maximize == '<C-g>' -- named in Claude's hint as its own ctrl+g
 
   local live, region_start, region_count = {}, nil, 0
   local last = #rows
@@ -899,6 +902,9 @@ function Session:flush()
         line = { text = line.text .. blanks, runs = line.runs, col_bytes = line.col_bytes }
       end
       if hints[r + 1] then line = rekey(line, hints[r + 1], interrupt) end
+      local edit_at, edit_to
+      if maximize then edit_at, edit_to = line.text:find('ctrl%+g to edit in %S+') end
+      if edit_at then line = rekey(line, edit_at + 10, 'maximize', edit_to - edit_at - 9) end
       line.sig = line.sig or line_sig(line)
       live[#live + 1] = line
       r = r + 1
@@ -2170,6 +2176,13 @@ function Session:keymaps()
       end
       self:sync()
       self:send('\27', true, true)
+    end)
+  end
+  if o.maximize then
+    imaps[o.maximize] = {} -- the dialog keys leave it alone
+    map({ 'n', 'i' }, o.maximize, function()
+      self.maximized = not self.maximized
+      panes.layout(self)
     end)
   end
   if o.esc_interrupts then map('n', '<Esc>', function() self:send('\27', true, true) end) end

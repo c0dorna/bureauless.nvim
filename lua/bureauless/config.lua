@@ -64,6 +64,10 @@ M.defaults = {
     conversation_bottom = '\\G',
     --- Any mode: interrupt Claude (sends Esc to it).
     interrupt = '<C-c>',
+    --- Normal and insert mode: give the prompt box the whole window, for typing without the
+    --- conversation in view; again to give it back. Takes the place of Claude's ctrl+g, which
+    --- would open an editor inside Claude.
+    maximize = '<C-g>',
     --- Normal mode <Esc> also interrupts Claude when true.
     esc_interrupts = false,
     --- Keys forwarded to Claude as-is. `n` applies in normal mode anywhere in the

@@ -104,6 +104,8 @@ Normal mode ~
   \g \G                 First and last line of the conversation
                         (`conversation_top`, `conversation_bottom`).
   <C-c>                 Interrupt Claude, close a dialog.
+  <C-g>                 Give the prompt box the whole window, or give it
+                        back (`maximize`). Also in insert mode.
   <S-Tab> <M-p> <M-t>   Passed to Claude (mode cycle, model picker,
                         thinking).
 

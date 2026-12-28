@@ -928,6 +928,8 @@ return {
     t.eq({ { typing = false, mode = 'i' }, { typing = true, mode = 'i' }, { typing = false, mode = 'i' },
       { typing = true, mode = 'n' } }, _G.snaps)
     t.ok(screen_has('[✔] kiwi'), h.screen())
+    local shown = table.concat(api.nvim_buf_get_lines(session.buf, 0, -1, false), '\n')
+    t.ok(shown:find('ctrl+g to maximize', 1, true) and not shown:find('to edit in', 1, true), shown)
     t.ok(screen_has('Submit'), 'the answer must not have been sent')
     session:send('\27', true)
     t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')

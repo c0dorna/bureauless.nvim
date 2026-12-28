@@ -102,6 +102,7 @@ Mappings you made for terminal mode work in insert mode here too, as in a termin
 | insert | `<CR>` | Send the prompt, confirm in a dialog |
 | insert | `<Up>` `<Down>` | Move in the prompt; on its first or last line, recall Claude's prompt history. In a dialog, pick an option |
 | normal, insert | `<C-c>` | Interrupt Claude, close a dialog |
+| normal, insert | `<C-g>` | Give the prompt box the whole window, for typing without the conversation in view; again to give it back. Claude's own ctrl+g, an editor inside Claude, is not used |
 | normal, insert | `<S-Tab>` `<M-p>` `<M-t>` | Passed to Claude (mode cycle, model picker, thinking). In a dialog only from insert mode |
 | insert | `<M-Del>` | Delete to the end of the line; at the end of a line, join the next one to it |
 | insert | `<C-a>` `<C-e>` | Go to the start or end of the line |
@@ -166,6 +167,7 @@ require('bureauless').setup({
     },
     conversation_top = '\\g', conversation_bottom = '\\G',
     interrupt = '<C-c>',
+    maximize = '<C-g>', -- the prompt box takes the whole window, or gives it back
     esc_interrupts = false, -- also interrupt with <Esc> in normal mode
     passthrough = {
       n = { '<S-Tab>', '<M-p>', '<M-t>' },

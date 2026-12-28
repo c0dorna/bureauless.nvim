@@ -223,6 +223,19 @@ return {
     t.eq('', e.sent())
     t.eq(false, e.hidden())
   end),
+  ['<C-g> gives the prompt box the whole window, and gives it back'] = with(function(t, e)
+    local function heights() return e.lua('return { vim.api.nvim_win_get_height(S.box_win), '
+      .. 'require("bureauless.panes").height(S) }') end
+    t.ok(e.lua('return S.log_win ~= nil'), 'no log window')
+    local before = heights()
+    e.keys('i<C-g>', 200)
+    t.eq('i', e.mode())
+    local max = heights()
+    t.eq(max[2] - 2, max[1]) -- one row of the conversation stays, and its status line
+    e.keys('<Esc><C-g>', 200)
+    t.eq(before, heights())
+    t.eq('', e.sent())
+  end),
   ['insert mode picks options with the arrow keys, j and k'] = with(function(t, e)
     e.screen('X')
     e.keys('i')
