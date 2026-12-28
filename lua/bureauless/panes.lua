@@ -270,16 +270,18 @@ function M.cross(s)
   if cur == s.log_win and row >= s.box_top then to = s.box_win
   elseif cur == s.box_win and row < s.box_top then to = s.log_win end
   if not to then return end
+  -- an edit may have taken lines away since the box was laid out
+  local n = api.nvim_buf_line_count(s.buf)
+  local edge = math.min(cur == s.log_win and math.max(s.box_top, 1) or s.box_top + 1, n)
   if api.nvim_get_mode().mode:find('^[vV\22]') then
-    local edge = cur == s.log_win and math.max(s.box_top, 1) or s.box_top + 1
     local line = api.nvim_buf_get_lines(s.buf, edge - 1, edge, false)[1] or ''
     return api.nvim_win_set_cursor(cur, { edge, math.min(api.nvim_win_get_cursor(cur)[2], math.max(#line - 1, 0)) })
   end
   local col = api.nvim_win_get_cursor(cur)[2]
   -- the window left keeps its view: its cursor back inside its own part
-  api.nvim_win_set_cursor(cur, { cur == s.log_win and math.max(s.box_top, 1) or s.box_top + 1, 0 })
+  api.nvim_win_set_cursor(cur, { edge, 0 })
   if cur == s.box_win then M.pin(s) end
-  api.nvim_win_set_cursor(to, { row + 1, col })
+  api.nvim_win_set_cursor(to, { math.min(row + 1, n), col })
   api.nvim_set_current_win(to)
 end
 
