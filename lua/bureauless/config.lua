@@ -10,6 +10,9 @@ M.defaults = {
   --- Open files that Claude hands to $EDITOR (/memory, /keybindings) in a split of this
   --- Neovim. Closing the split goes back to Claude. `false` leaves $EDITOR alone.
   editor = true,
+  --- Show the session as two windows on its buffer: the conversation above, the prompt box
+  --- (or a dialog) below, always in view. `false` keeps one window.
+  split = true,
   --- Close the buffer when Claude ends by itself without an error, as after /exit.
   close_on_exit = true,
   --- Refuse to quit Neovim, as for a file with changes, while Claude is replying, waits for

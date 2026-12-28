@@ -299,13 +299,42 @@ return {
     t.eq(r.start + 2, api.nvim_win_get_cursor(0)[1], 'a count is a line of the prompt')
     feed('\\g')
     t.eq(1, api.nvim_win_get_cursor(0)[1])
-    feed('\\G')
-    t.eq(api.nvim_buf_line_count(session.buf), api.nvim_win_get_cursor(0)[1])
+    feed('\\G') -- the last line of the conversation, above the prompt box when split
+    t.eq(session.log_win and session.box_top or api.nvim_buf_line_count(session.buf), api.nvim_win_get_cursor(0)[1])
+    feed('i<Esc>') -- back to the prompt box
     feed('G')
     feed('cc<Esc>')
     feed('kdd')
     feed('kdd')
     t.eq('', wait_prompt(''))
+  end,
+  ['7l4 the conversation and the prompt box are two windows on the buffer'] = function(t)
+    setup(t)
+    local box, log = session.box_win, session.log_win
+    t.ok(box and log, 'not split')
+    t.eq(box, api.nvim_get_current_win())
+    local top = session.box_top
+    t.eq(session.region.start - 1, top, 'the box starts at the prompt box border')
+    t.eq(top + 1, vim.fn.getwininfo(box)[1].topline)
+    t.ok(vim.fn.getwininfo(log)[1].botline <= top, 'the log shows none of the box')
+    feed('<C-w>k')
+    t.eq(log, api.nvim_get_current_win())
+    feed('<C-w>j')
+    t.eq(box, api.nvim_get_current_win())
+    api.nvim_win_set_cursor(box, { session.region.start + 1, 0 })
+    feed('2k') -- past the border: on in the log
+    t.eq(log, api.nvim_get_current_win())
+    t.eq(top, api.nvim_win_get_cursor(log)[1]) -- the line above the border
+    t.eq(top + 1, vim.fn.getwininfo(box)[1].topline, 'the box did not move')
+    feed('3j')
+    t.eq(box, api.nvim_get_current_win())
+    vim.cmd('botright new')
+    local other = api.nvim_get_current_win()
+    api.nvim_set_current_win(log) -- from another window: the box
+    vim.wait(500, function() return api.nvim_get_current_win() == box end, 10)
+    t.eq(box, api.nvim_get_current_win())
+    api.nvim_win_close(other, true)
+    t.ok(session.box_win == box and session.log_win == log, 'closing another window left the pair')
   end,
   ['7m searching earlier prompts'] = function(t)
     setup(t)
@@ -792,8 +821,9 @@ return {
     feed('i/keybindings <Esc>')
     feed('i<CR><Esc>')
     t.ok(vim.wait(8000, function() return vim.fn.expand('%:t') == 'keybindings.json' end, 50), vim.fn.expand('%'))
-    t.eq(2, #api.nvim_tabpage_list_wins(0))
+    t.eq(session.log_win and 3 or 2, #api.nvim_tabpage_list_wins(0))
     vim.cmd.quit()
+    vim.wait(500, function() return api.nvim_get_current_win() == win end, 10) -- back in the box, not the log
     t.eq(win, api.nvim_get_current_win())
     t.ok(vim.wait(8000, function() return session.region ~= nil and not session.dialog end, 50), 'Claude is still waiting')
   end,
@@ -801,13 +831,16 @@ return {
     setup(t)
     local buf, closed = session.buf, nil
     session.opts.on_close = function(_, empty) closed = { empty } end
+    -- Claude emptied its prompt after the editor of the test before; the buffer follows once it settles
+    t.ok(vim.wait(5000, function() return table.concat(session:region_lines(), '\n') == (claude_prompt() or '') end, 50),
+      vim.inspect(session:region_lines()))
     feed('i/exit <Esc>')
     api.nvim_feedkeys(termcodes('i<CR><Esc>'), 'mx', false)
     -- Claude asks first while a command from an earlier test still runs
     if vim.wait(3000, function() return closed or session.dialog end, 50) and not closed then
       api.nvim_feedkeys(termcodes('i<CR><Esc>'), 'mx', false)
     end
-    t.ok(vim.wait(8000, function() return closed end, 50), 'not closed')
+    t.ok(vim.wait(8000, function() return closed end, 50), 'not closed' .. h.screen())
     t.eq(false, api.nvim_buf_is_valid(buf))
     session = nil
   end,

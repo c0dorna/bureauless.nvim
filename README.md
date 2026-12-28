@@ -76,6 +76,8 @@ vim.pack.add({ 'https://github.com/c0dorna/bureauless.nvim' })
 
 `:Bureauless` is for the plugin itself: `:Bureauless health` runs `:checkhealth bureauless` (Neovim version, the terminal library, `claude`, tmux settings), `:Bureauless debug` saves a report for a bug report (see [Reporting a bug](#reporting-a-bug)), and `:Bureauless reload` is for [working on the plugin](#working-on-the-plugin). `:help bureauless` has the reference.
 
+The session shows as two windows on its buffer: the conversation above, and below it the prompt box with Claude's mode line, or a dialog when one is open, always in view however far up the conversation is scrolled. `<C-w>k` and `<C-w>j` (and any mapping of yours to them) move between the two, as do `j`, `k` and any motion past the border between them; coming from another window always lands on the prompt. The one with the focus is marked in the `BureaulessFocus` color, and `:q` in either closes both. `split = false` keeps one window.
+
 There are only Neovim's own modes. Normal mode moves around, insert mode talks to Claude:
 
 | | Normal mode | Insert mode |
@@ -140,6 +142,7 @@ Defaults:
 require('bureauless').setup({
   cmd = { 'claude' },
   full_history = true,   -- keep the whole conversation in the buffer (see below)
+split = true,          -- the conversation and the prompt box as two windows
   editor = true,         -- open files for $EDITOR in a split of this Neovim
   close_on_exit = true,  -- close the buffer after /exit
   guard_quit = true,     -- no `:qa` while Claude works

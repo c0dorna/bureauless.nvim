@@ -373,7 +373,7 @@ return {
     t.eq(message, refused('qa'))
     e.lua('vim.cmd.vsplit()')
     t.ok(refused('q') ~= message) -- only closes a window
-    t.eq(1, e.lua('return #vim.api.nvim_list_wins()'))
+    t.eq(e.lua('return S.log_win and 2 or 1'), e.lua('return #vim.api.nvim_list_wins()')) -- the log and the box
     e.lua('vim.cmd.enew()') -- hidden sessions count too
     t.eq(message, refused('qa'))
     -- Neovim's own message about another unsaved buffer stays until it is read

@@ -12,10 +12,12 @@ function M.command()
     quote(vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p')))
 end
 
---- Opens `file` in a split above the window of Claude's buffer. Returns the file's buffer.
+--- Opens `file` in a split above the window of Claude's buffer (above both, when split).
+--- Returns the file's buffer.
 function M.open(claude, file)
   local s = require('bureauless.session').by_buf[claude]
-  if s and s:win() then vim.api.nvim_set_current_win(s:win()) end
+  local win = s and (require('bureauless.panes').active(s) and s.log_win or s:win())
+  if win then vim.api.nvim_set_current_win(win) end
   vim.cmd.stopinsert()
   vim.cmd('aboveleft split ' .. vim.fn.fnameescape(file))
   return vim.api.nvim_get_current_buf()

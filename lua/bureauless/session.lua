@@ -20,6 +20,7 @@ local vterm = require('bureauless.term')
 local input = require('bureauless.input')
 local keys = require('bureauless.keys')
 local highlight = require('bureauless.highlight')
+local panes = require('bureauless.panes')
 
 local api, uv = vim.api, vim.uv
 local bit = require('bit')
@@ -178,6 +179,7 @@ function M.open(args, prev)
 
   self:attach()
   self:keymaps()
+  if opts.split then panes.attach(self, win) end
   return self
 end
 
@@ -258,7 +260,7 @@ end
 
 function Session:size(win)
   local info = vim.fn.getwininfo(win)[1]
-  return math.max(api.nvim_win_get_height(win), 5) + self.extra_rows,
+  return math.max(panes.height(self) or api.nvim_win_get_height(win), 5) + self.extra_rows,
     math.max(api.nvim_win_get_width(win) - info.textoff, 20)
 end
 
@@ -288,6 +290,10 @@ function Session:pin(win)
 end
 
 function Session:win()
+  if panes.active(self) then
+    local cur = api.nvim_get_current_win()
+    return (cur == self.log_win or cur == self.box_win) and cur or self.box_win
+  end
   local cur = api.nvim_get_current_win()
   if api.nvim_win_get_buf(cur) == self.buf then return cur end
   return vim.fn.win_findbuf(self.buf)[1]
@@ -371,6 +377,7 @@ function Session:close()
   if not prev then prev = api.nvim_create_buf(true, false) end
   local empty = api.nvim_buf_get_name(prev) == '' and vim.bo[prev].buftype == '' and not vim.bo[prev].modified
   if api.nvim_get_current_buf() == self.buf then vim.cmd.stopinsert() end
+  panes.detach(self)
   local wins = vim.fn.win_findbuf(self.buf)
   for _, win in ipairs(wins) do api.nvim_win_set_buf(win, prev) end
   self:destroy()
@@ -930,9 +937,16 @@ function Session:flush()
   for _, w in ipairs(vim.fn.win_findbuf(buf)) do
     local top = bottom_top(w)
     local now_top = vim.fn.getwininfo(w)[1].topline
-    if now_top > top or (w == win and follow and now_top < top and api.nvim_win_get_cursor(w)[1] >= top) then
+    if (w ~= self.box_win and w ~= self.log_win or not panes.active(self))
+      and (now_top > top or (w == win and follow and now_top < top and api.nvim_win_get_cursor(w)[1] >= top)) then
       set_top(w, top)
     end
+  end
+  if panes.active(self) then
+    -- the box starts at the prompt box's top border (its first line when the border scrolled
+    -- off a tall prompt), or else the dialog's
+    local rule = reg and not reg.field and math.max(reg.first - 1, 0) or input.dialog_rule(texts, vt.cols)
+    panes.layout(self, rule and live_row[rule] and h + live_row[rule], self.region and self.region.start + 1)
   end
   if inserting and self.region and not self.dialog_insert and not self:cursor_in_region(win) then
     self:goto_lkl(win) -- the box was gone for a moment: back to where typing stopped
@@ -1547,7 +1561,10 @@ function Session:attach()
   })
   api.nvim_create_autocmd('WinScrolled', {
     group = self.augroup, callback = function()
-      for _, win in ipairs(vim.fn.win_findbuf(self.buf)) do self:pin(win) end
+      for _, win in ipairs(vim.fn.win_findbuf(self.buf)) do
+        if not panes.active(self) or win ~= self.log_win and win ~= self.box_win then self:pin(win) end
+      end
+      panes.pin(self)
     end,
   })
   api.nvim_create_autocmd('ModeChanged', {
@@ -1642,6 +1659,10 @@ end
 --- `a A i I o O`. In the prompt box from anywhere: jump to the last known position
 --- first. In a dialog: use it (InsertCharPre forwards every character).
 function Session:enter_insert(key)
+  if panes.active(self) and api.nvim_get_current_win() ~= self.box_win then
+    api.nvim_set_current_win(self.box_win)
+    self:update_modifiable()
+  end
   local win = api.nvim_get_current_win()
   if not self.region and not self.dialog then
     -- The prompt box just disappeared: wait to see whether a dialog really took over.
@@ -1867,18 +1888,24 @@ function Session:keymaps()
     map('n', k, function() self:enter_insert(k) end)
   end
 
-  -- gg and G stay in the prompt box, a count being a line of it.
+  -- gg and G stay in the prompt box, a count being a line of it; in the log they go to its ends.
+  local function log_end(last)
+    if panes.active(self) then api.nvim_set_current_win(self.log_win) end
+    if last and panes.active(self) then return api.nvim_win_set_cursor(0, { math.max(self.box_top, 1), 0 }) end
+    vim.cmd('normal! ' .. (last and 'G' or 'gg'))
+  end
   for lhs, last in pairs({ gg = false, G = true }) do
     map('n', lhs, function()
       local r, n = self.region, vim.v.count
+      if panes.active(self) and api.nvim_get_current_win() == self.log_win and n == 0 then return log_end(last) end
       if not r then return vim.cmd('normal! ' .. (n > 0 and n or '') .. lhs) end
       local row = r.start + (n > 0 and math.min(n, r.count) or last and r.count or 1)
       local line = api.nvim_buf_get_lines(self.buf, row - 1, row, false)[1] or ''
       api.nvim_win_set_cursor(0, { row, #line:match('^%s*') })
     end)
   end
-  if o.conversation_top then map('n', o.conversation_top, function() vim.cmd('normal! gg') end) end
-  if o.conversation_bottom then map('n', o.conversation_bottom, function() vim.cmd('normal! G') end) end
+  if o.conversation_top then map('n', o.conversation_top, function() log_end(false) end) end
+  if o.conversation_bottom then map('n', o.conversation_bottom, function() log_end(true) end) end
   map('n', 'u', function() self:undo(vim.v.count1) end)
   map('n', '<C-r>', function() self:undo(vim.v.count1, true) end)
   map('n', 'gi', function() self:enter_insert('i') end)

@@ -148,6 +148,12 @@ function M.motion(text, off, to)
   return off
 end
 
+--- 0-based row of the border above the dialog on screen, if any.
+function M.dialog_rule(rows, cols)
+  local r = dialog_top(rows, cols)
+  return r and r - 1
+end
+
 --- Identity of the dialog on screen: its first non-blank row (its title, e.g. "Resume
 --- session", "Bash command"), digits removed so counters like "(3 of 48)" do not change it.
 --- @param rows string[] screen row texts

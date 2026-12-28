@@ -124,6 +124,12 @@ Insert mode ~
   <M-s>                 Send queued messages and the draft now.
   <M-r>                 Search earlier prompts.
 
+The session shows as two windows on its buffer: the conversation above, the
+prompt box (or a dialog) below, always in view. |CTRL-W_k| and |CTRL-W_j|, and
+`j`, `k` or any motion past the border, move between them; coming from another
+window lands on the prompt. The focused one is marked with `BureaulessFocus`.
+`:q` in either closes both. `split = false` keeps one window.
+
 When a dialog comes up while you are typing, it ignores your keys until you
 pause for a moment. Files that Claude hands to an editor (`/memory`,
 `/keybindings`) open in a split of this Neovim.
@@ -153,6 +159,7 @@ the session back into a buffer.
     require('bureauless').setup({
       cmd = { 'claude' },    -- extra :BL arguments are appended
       full_history = true,   -- keep the whole conversation in the buffer
+      split = true,          -- conversation and prompt box as two windows
       editor = true,         -- open files for $EDITOR in a split
       close_on_exit = true,  -- close the buffer after /exit
       guard_quit = true,     -- no :qa while Claude works
