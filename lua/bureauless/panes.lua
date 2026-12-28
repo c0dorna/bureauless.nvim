@@ -9,7 +9,18 @@ local ns = api.nvim_create_namespace('bureauless_focus')
 local MIN_LOG = 3 -- fewer rows than this for the log: one window, as without the split
 
 api.nvim_set_hl(0, 'BureaulessFocus', { default = true, link = 'Special' })
-api.nvim_set_hl(0, 'BureaulessSeparator', { default = true, link = 'Normal' })
+
+--- The rows between the two take the buffer's background, not the status line's.
+local function separator_colors()
+  local bg = api.nvim_get_hl(0, { name = 'Normal', link = false }).bg
+  local fg = api.nvim_get_hl(0, { name = 'BureaulessFocus', link = false }).fg
+  api.nvim_set_hl(0, 'BureaulessSeparator', { bg = bg })
+  api.nvim_set_hl(0, 'BureaulessFocusRule', { fg = fg, bg = bg })
+end
+separator_colors()
+api.nvim_create_autocmd('ColorScheme', {
+  group = api.nvim_create_augroup('bureauless.panes', {}), callback = separator_colors,
+})
 
 local function valid(win) return win and api.nvim_win_is_valid(win) end
 
@@ -25,7 +36,7 @@ end
 local function separator(s)
   if not valid(s.log_win) then return end
   local focused = api.nvim_get_current_win() == s.log_win
-  vim.wo[s.log_win].statusline = focused and '%#BureaulessFocus#%{repeat("─", winwidth(0))}'
+  vim.wo[s.log_win].statusline = focused and '%#BureaulessFocusRule#%{repeat("─", winwidth(0))}'
     or '%#BureaulessSeparator# '
 end
 
@@ -124,7 +135,8 @@ end
 function M.layout(s, top, first)
   if not M.active(s) then return end
   local n = api.nvim_buf_line_count(s.buf)
-  local follow = not s.box_top or vim.fn.getwininfo(s.log_win)[1].botline >= s.box_top
+  local follow = s.follow or not s.box_top or vim.fn.getwininfo(s.log_win)[1].botline >= s.box_top
+  s.follow = nil
   top = math.min(top or s.box_top or n - 1, n - 1)
   s.box_top = top
   local total = M.height(s)

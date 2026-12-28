@@ -335,6 +335,19 @@ return {
     t.eq(box, api.nvim_get_current_win())
     api.nvim_win_close(other, true)
     t.ok(session.box_win == box and session.log_win == log, 'closing another window left the pair')
+    local many = {}
+    for i = 1, 80 do many[i] = 'answer line ' .. i end
+    fake.on('long one', { { text = table.concat(many, '\n') } })
+    feed('ilong one<CR><Esc>')
+    t.ok(vim.wait(10000, function() return h.screen():find('answer line 80', 1, true) ~= nil end, 50), 'no long answer')
+    feed('\\g') -- the log scrolled to the top, then a prompt sent: it shows the answer
+    t.ok(vim.fn.getwininfo(log)[1].botline < session.box_top - 1, 'the log did not scroll up')
+    fake.on('follow me', { { text = 'followed' } })
+    feed('ifollow me<CR><Esc>')
+    t.ok(vim.wait(10000, function()
+      return session.box_top and vim.fn.getwininfo(log)[1].botline >= session.box_top - 1
+        and h.screen():find('followed', 1, true) ~= nil
+    end, 50), 'the log stayed scrolled up')
   end,
   ['7m searching earlier prompts'] = function(t)
     setup(t)

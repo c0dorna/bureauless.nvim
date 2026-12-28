@@ -1841,6 +1841,7 @@ function Session:submit()
   local rel, col = self:cursor_in_region()
   local before = rel and lines[rel + 1]:sub(1, col) or ''
   if self.shadow:find('^/') then self.command_at = uv.now() end -- may open a dialog
+  self.follow = true -- the conversation shows the answer, however far up it was scrolled
   self:send('\r', true)
   -- Enter can also pick a completion (/command, @file) or, after a backslash, break the
   -- line. Then the new text is read from the screen.
