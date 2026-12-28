@@ -148,10 +148,15 @@ function M.motion(text, off, to)
   return off
 end
 
---- 0-based row of the border above the dialog on screen, if any.
+--- 0-based row of the border above the dialog on screen, or of the prompt line a panel
+--- without a border follows, if any.
 function M.dialog_rule(rows, cols)
   local r = dialog_top(rows, cols)
-  return r and r - 1
+  if r then return r - 1 end
+  -- a panel without a border, as /btw draws one: from the prompt it answers
+  for i = #rows, 1, -1 do
+    if rows[i]:find('^❯ ') then return i - 1 end
+  end
 end
 
 --- Identity of the dialog on screen: its first non-blank row (its title, e.g. "Resume

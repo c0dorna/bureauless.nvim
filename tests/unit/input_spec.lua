@@ -228,4 +228,11 @@ return {
     t.eq(true, busy('  ● main', '  ◯ general-purpose  Do it  3s'))
     t.eq(false, busy(' ⏸ manual mode on · ? for shortcuts', ' /tasks to see subagents'))
   end,
+  ['dialog_rule: a panel without a border starts at the prompt it answers, as /btw'] = function(t)
+    local R = ('─'):rep(20)
+    t.eq(2, input.dialog_rule({ ' banner', '', '❯ /btw a', '', '  /btw a', '    * Answering…', '',
+      '  c to copy · f to fork · esc to close' }, 20))
+    t.eq(1, input.dialog_rule({ 'x', R, '  Resume session', '  ❯ 1. one' }, 20), 'a border goes first')
+    t.eq(nil, input.dialog_rule({ 'x', '  y' }, 20))
+  end,
 }

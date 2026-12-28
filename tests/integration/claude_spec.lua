@@ -906,6 +906,26 @@ return {
     t.ok(shows('always ask for confirmation'), 'no Ask tab')
     close()
   end,
+  ['9c2 the /btw panel, which has no border, shows in the box'] = function(t)
+    setup(t)
+    local many = {}
+    for i = 1, 60 do many[i] = 'filler line ' .. i end
+    fake.on('fill the log', { { text = table.concat(many, '\n') } })
+    feed('ifill the log<CR><Esc>')
+    t.ok(h.shows('filler line 60', 10000), h.screen())
+    fake.on('side question', { { text = 'the side answer' } })
+    feed('i/btw side question<CR><Esc>')
+    t.ok(h.shows('the side answer', 10000), h.screen())
+    t.ok(vim.wait(3000, function()
+      local box = session.box_win
+      local first = vim.fn.getwininfo(box)[1].topline
+      local shown = table.concat(api.nvim_buf_get_lines(session.buf, first - 1, -1, false), '\n')
+      return shown:find('the side answer', 1, true) and shown:find('/btw side question', 1, true)
+    end, 50), 'the box does not start at the panel: '
+      .. table.concat(api.nvim_buf_get_lines(session.buf, vim.fn.getwininfo(session.box_win)[1].topline - 1, -1, false), '\n'))
+    h.close_dialog()
+    t.eq('', wait_prompt(''))
+  end,
   ['9d files for $EDITOR open in a split'] = function(t)
     setup(t)
     local win = api.nvim_get_current_win()
