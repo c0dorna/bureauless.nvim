@@ -1445,14 +1445,17 @@ function Session:undo(n, redo)
 end
 
 --- Whether `text`, put into the prompt at once, came from a paste: one from the terminal
---- (see `vim.paste` below), or a register put with p, P or <C-r>.
+--- (see `vim.paste` below), or a register put with p, P or <C-r>: the text is a register's,
+--- give or take the few characters the edit's ends may have shifted by.
 function Session:was_pasted(text)
   if self.pasted then return true end
   local function trim(x) return (x:gsub('^\n+', ''):gsub('\n+$', '')) end
   text = trim(text)
   for _, reg in ipairs({ '"', '0', '-', vim.v.register }) do
     local put = trim(vim.fn.getreg(reg))
-    if #put > 0 and (text:find(put, 1, true) or put:find(text, 1, true)) then return true end
+    if math.abs(#put - #text) <= 2 and #put > 0 and (text:find(put, 1, true) or put:find(text, 1, true)) then
+      return true
+    end
   end
 end
 

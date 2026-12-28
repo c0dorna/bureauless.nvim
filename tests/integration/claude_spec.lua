@@ -391,6 +391,7 @@ return {
   end,
   ['7o2 many lines typed or block-edited stay text, a put of them is a paste'] = function(t)
     setup(t)
+    vim.fn.setreg('"', 'two') -- a register holding part of the text does not make it a paste
     feed('ione<C-j>two<C-j>three<C-j>four<C-j>five<Esc>')
     t.eq('one\ntwo\nthree\nfour\nfive', wait_prompt('one\ntwo\nthree\nfour\nfive'))
     api.nvim_win_set_cursor(0, { session.region.start + 1, 0 })
