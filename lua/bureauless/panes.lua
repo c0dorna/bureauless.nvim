@@ -25,7 +25,11 @@ api.nvim_create_autocmd('ColorScheme', {
 local function valid(win) return win and api.nvim_win_is_valid(win) end
 
 --- Whether `s` shows as a pair right now.
-function M.active(s) return valid(s.box_win) and valid(s.log_win) end
+function M.active(s)
+  -- both still show the session: another one may have taken the window since (`:BL` in it)
+  return valid(s.box_win) and valid(s.log_win) and api.nvim_win_get_buf(s.box_win) == s.buf
+    and api.nvim_win_get_buf(s.log_win) == s.buf
+end
 
 --- Height of the whole area: what the emulator is sized to.
 function M.height(s)
