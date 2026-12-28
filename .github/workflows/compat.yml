@@ -25,4 +25,6 @@ jobs:
       - name: Install Claude Code
         run: curl -fsSL https://claude.ai/install.sh | bash && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: claude --version
-      - run: nvim --headless --clean -l tests/run.lua unit integration
+      # one Neovim each, as in the tests workflow: sessions of the unit tests stay behind
+      - run: nvim --headless --clean -l tests/run.lua unit
+      - run: nvim --headless --clean -l tests/run.lua integration

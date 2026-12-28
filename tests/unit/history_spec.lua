@@ -16,7 +16,8 @@ sleep 30
 
 local function open(t, n)
   vim.o.columns, vim.o.lines = 60, 20
-  require('bureauless').setup({ cmd = { 'sh', '-c', SCRIPT, 'sh', tostring(n) } })
+  -- no insert mode at start: its keys would wait for the next test run in this Neovim
+  require('bureauless').setup({ cmd = { 'sh', '-c', SCRIPT, 'sh', tostring(n) }, auto_insert = false })
   local s = require('bureauless').open()
   t.ok(vim.wait(10000, function() return s.region ~= nil and s.hist_n >= n - 20 end, 20), 'no history')
   return s
