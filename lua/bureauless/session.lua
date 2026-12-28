@@ -956,29 +956,6 @@ function Session:flush()
   self.rendering = false
 end
 
---- Claude, redrawing after a resize, may print the conversation again from the top of the
---- screen without erasing the history first: the banner (its logo) scrolling off a second time
---- starts a reprint, taken as after a clear. Its first row is the banner written over what the
---- screen showed there, so the banner kept from before takes its place.
-function Session:find_reprint()
-  if self.clear_hist or self.hist_n == 0 or #self.pending_sb == 0 then return end
-  local first
-  for i = 1, math.min(3, self.hist_n) do
-    local logo = self.hist[i]:match('▐▛%S*')
-    if logo then first = { i, logo } break end
-  end
-  if not first then return end
-  for j, line in ipairs(self.pending_sb) do
-    if line.text:find(first[2], 1, true) then
-      local reprint = {}
-      for i = 1, first[1] do reprint[i] = { text = self.hist[i], packed = self.hist_hl[i] } end
-      vim.list_extend(reprint, self.pending_sb, j + 1)
-      self.pending_sb, self.clear_hist = reprint, true
-      return
-    end
-  end
-end
-
 --- Brings the conversation history in the buffer up to date: puts it back after an edit
 --- reached it, then adds the lines that scrolled off (or, after a clear, the reprint).
 function Session:apply_history()
@@ -990,7 +967,6 @@ function Session:apply_history()
     for i, packed in ipairs(self.hist_hl) do self:paint_packed(i - 1, packed) end
     self.live = {}
   end
-  self:find_reprint()
   if self.clear_hist or #self.pending_sb > 0 then
     -- After a clear Claude prints the conversation again. Lines that come out the same
     -- are kept, so the window does not jump.
@@ -1006,7 +982,7 @@ function Session:apply_history()
     for i = skip + 1, #self.pending_sb do
       local line = self.pending_sb[i]
       lines[#lines + 1] = line.text
-      self.hist[keep + #lines], self.hist_hl[keep + #lines] = line.text, line.packed or pack(line.runs)
+      self.hist[keep + #lines], self.hist_hl[keep + #lines] = line.text, pack(line.runs)
     end
     api.nvim_buf_set_lines(self.buf, keep, old_n, false, lines)
     for i = 1, #lines do self:paint_packed(keep + i - 1, self.hist_hl[keep + i]) end

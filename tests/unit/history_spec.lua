@@ -61,24 +61,4 @@ return {
     s:destroy()
     t.ok(per_line < 1024, ('%d bytes per history line'):format(per_line))
   end,
-  ['a reprint of the conversation without an erase takes the place of the history'] = function(t)
-    -- Claude, redrawing after a resize, may print the conversation again from the top of the
-    -- screen without erasing the history first (CSI 3J): the banner scrolls off a second time
-    local s = setmetatable({ buf = api.nvim_create_buf(false, true), hist = {}, hist_hl = {}, hist_n = 0, pending_sb = {} },
-      { __index = require('bureauless.session').Session })
-    local function scroll(lines)
-      for _, l in ipairs(lines) do s.pending_sb[#s.pending_sb + 1] = { text = l, runs = {} } end
-      s:apply_history()
-    end
-    local banner = ' ▐▛███▛█   Claude Code v2'
-    scroll({ banner, '', '❯ one', 'answer' })
-    scroll({ '❯ two' })
-    -- the screen's first row is written over by the reprint before it scrolls off
-    scroll({ '❯ three', '❯  ▐▛███▛█   Claude Code v2', '', '❯ one', 'answer', '❯ two', '❯ three' })
-    t.eq({ banner, '', '❯ one', 'answer', '❯ two', '❯ three' }, api.nvim_buf_get_lines(s.buf, 0, s.hist_n, false))
-    t.eq(6, s.hist_n)
-    scroll({ 'more' }) -- and goes on as before
-    t.eq({ banner, '', '❯ one', 'answer', '❯ two', '❯ three', 'more' }, api.nvim_buf_get_lines(s.buf, 0, s.hist_n, false))
-    api.nvim_buf_delete(s.buf, { force = true })
-  end,
 }
