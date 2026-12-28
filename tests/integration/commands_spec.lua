@@ -49,6 +49,32 @@ local function closes(t)
 end
 
 return {
+  ['0 a prompt goes to the session in the tab until it has a text prompt; an unknown command is an error'] = function(t)
+    setup(t)
+    local errors, notify = {}, vim.notify
+    vim.notify = function(msg, level) if level == vim.log.levels.ERROR then errors[#errors + 1] = msg end end
+    vim.g.loaded_bureauless = nil
+    dofile(root .. '/plugin/bureauless.lua')
+    local ok, err = xpcall(function()
+      local buf = session.buf
+      vim.cmd('BL /nosuchcmd')
+      t.ok(vim.wait(8000, function() return #errors > 0 end, 50), 'no error' .. h.screen())
+      t.eq({ 'bureauless: unknown command: /nosuchcmd' }, errors)
+      t.eq(buf, api.nvim_get_current_buf())
+      fake.on('first words', { { text = 'the first answer' } })
+      vim.cmd('Bureauless first words')
+      t.ok(shows('the first answer', 8000), 'the prompt did not reach the session' .. h.screen())
+      -- after a text prompt, a new session takes the next one: here an unknown command, which
+      -- closes it again
+      vim.cmd('BL /nosuchcmd2')
+      t.ok(api.nvim_get_current_buf() ~= buf, 'no new session')
+      t.ok(vim.wait(20000, function() return #errors > 1 end, 50), 'no error for the new session')
+      t.eq('bureauless: unknown command: /nosuchcmd2', errors[2])
+      t.ok(vim.wait(5000, function() return api.nvim_get_current_buf() == buf end, 50), 'the new session stayed')
+    end, debug.traceback)
+    vim.notify = notify
+    if not ok then error(err, 0) end
+  end,
   ['1 /mcp lists the configured server and opens its page'] = function(t)
     setup(t)
     command('mcp')
@@ -122,7 +148,7 @@ return {
       t.eq('', h.wait_prompt(''), cmd)
     end
   end,
-  ['7 /background leaves the attach command, and :BL attach brings the session back'] = function(t)
+  ['7 /background leaves the attach command, and :BL /attach brings the session back'] = function(t)
     setup(t)
     local notify = vim.notify
     vim.notify = function() end -- "Copied: ..."
@@ -137,7 +163,7 @@ return {
       t.ok(id and text:find('backgrounded', 1, true), 'no attach command in:\n' .. text)
       feed('<CR>')
       t.eq({ 'claude attach ' .. id }, vim.g.copied)
-      -- `:BL attach <id>` is `claude attach <id>` with the plain command
+      -- `:BL /attach <id>` is `claude attach <id>` with the plain command
       require('bureauless').setup(vim.tbl_extend('force', require('bureauless.config').options, { cmd = { 'claude' } }))
       session = require('bureauless').open({ 'attach', id })
       h.session = session

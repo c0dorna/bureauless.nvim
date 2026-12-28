@@ -40,32 +40,40 @@ copied into the buffer with its colors and links.
 ==============================================================================
 3. COMMANDS                                             *bureauless-commands*
 
-                                                                         *:BL*
-:BL [args]              Start Claude Code in the current window. Arguments
-                        go to `claude` as they are, e.g. `:BL --model haiku`.
+                                                           *:BL* *:Bureauless*
+`:BL` and `:Bureauless` are the same command. A first word with a `/` is one
+of the commands below; any other `/word` is one of Claude's commands, sent
+as a prompt (an error when Claude does not know it). Leading `-` words are
+`claude` flags, up to a `--` after which the prompt starts. Anything else is
+a prompt: for the session shown in this tab while it has had only commands,
+no text prompt yet, and otherwise for a new session in the current window.
 
-:BL resume [n|title]    Start with `--resume`, to pick a conversation. With
-:BL r [n|title]         a number, the conversation at that place in Claude's
+:BL                     Start Claude Code in the current window.
+:BL {prompt}            Send {prompt} as above, e.g. `:BL fix the tests`.
+:BL --model haiku [-- {prompt}]
+                        Start a new session with these `claude` flags.
+
+:BL /resume [n|title]   Start with `--resume`, to pick a conversation. With
+:BL /r [n|title]        a number, the conversation at that place in Claude's
                         list (0 is the newest); with a title, the newest
                         conversation of that title. <Tab> completes titles
                         in the order of the list.
 
-:BL continue            Start with `--continue`, the last conversation.
+:BL /continue [flags]   Start with `--continue`, the last conversation.
 
-:BL close               End Claude, stop its background commands, remove
-                        the buffer and put back the buffer the window
+:BL /close              End Claude, stop its background commands, remove
+:BL /exit               the buffer and put back the buffer the window
                         showed before. See |bureauless-closing|.
 
-:BL exit                The same as `:BL close`.
+:BL /attach {id}        Bring a session sent away by `/background` back.
 
-                                                                 *:Bureauless*
-:Bureauless reload      Reload the plugin's Lua code and restart every open
+:BL /reload             Reload the plugin's Lua code and restart every open
                         session on it, in the same window and on the same
                         conversation. A reply in progress is cut off.
 
-:Bureauless health      Same as `:checkhealth bureauless`.
+:BL /health             Same as `:checkhealth bureauless`.
 
-:Bureauless debug       Save a report for a bug report: Claude's hidden
+:BL /debug              Save a report for a bug report: Claude's hidden
                         screen, the plugin's state, the keys it sent and
                         Claude's recent output, readable only by you. It
                         holds conversation text; read it before sharing.
@@ -85,7 +93,7 @@ and <CR> confirms.
 A new session starts in insert mode in the prompt box. A dialog that opens
 while Claude's window is in normal mode switches it to insert mode, and back
 to normal mode when it closes. Dialogs you open
-yourself (a `/` command's panel, the picker of `:BL resume`) take keys at
+yourself (a `/` command's panel, the picker of `:BL /resume`) take keys at
 once; ones Claude opens by itself ignore keys for a second, except `:`.
 Set `auto_insert = false` to keep the mode as it is.
 
@@ -173,13 +181,13 @@ Quitting Neovim ends it, together with the reply and the commands it is
 running, so Neovim refuses `:qa` while Claude is replying, waits for
 permission or has something in the background. `:qa!` quits anyway.
 
-`:BL close` and `/exit` end the session. `on_close` decides what the window
+`:BL /close` and Claude's `/exit` end the session. `on_close` decides what the window
 shows afterwards: >lua
     on_close = function(win, empty) if empty then vim.cmd.edit('.') end end
 <
 `/background` moves Claude out of Neovim, so the buffer closes too. What
 Claude printed about it stays in a small buffer: <CR> copies
-`claude attach <id>` to the clipboard and closes it. `:BL attach <id>` brings
+`claude attach <id>` to the clipboard and closes it. `:BL /attach <id>` brings
 the session back into a buffer.
 
 ==============================================================================
@@ -188,7 +196,7 @@ the session back into a buffer.
 `require('bureauless').setup({ ... })` is only needed to change the defaults:
 >lua
     require('bureauless').setup({
-      cmd = { 'claude' },    -- extra :BL arguments are appended
+      cmd = { 'claude' },    -- `:BL` flags are appended
       full_history = true,   -- keep the whole conversation in the buffer
       split = true,          -- conversation and prompt box as two windows
       editor = true,         -- open files for $EDITOR in a split

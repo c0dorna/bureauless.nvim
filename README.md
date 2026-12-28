@@ -72,9 +72,11 @@ vim.pack.add({ 'https://github.com/c0dorna/bureauless.nvim' })
 
 ## Usage
 
-`:BL` starts Claude Code in the current window. `:BL resume` (or `:BL r`) and `:BL continue` start it with `--resume` or `--continue`, and any other arguments go to `claude` as they are, e.g. `:BL --model haiku`. `:BL resume` also takes a conversation by its place in Claude's list, `0` being the newest, or by its title, which `<Tab>` completes in the order of that list. `:BL close` (or `:BL exit`) ends it (see [Closing](#closing)).
+`:BL` (or `:Bureauless`, the same command) starts Claude Code in the current window. Its own commands start with a `/`: `:BL /resume` (or `/r`) and `:BL /continue` start it with `--resume` or `--continue`, and `:BL /close` (or `/exit`) ends it (see [Closing](#closing)). `:BL /resume` also takes a conversation by its place in Claude's list, `0` being the newest, or by its title, which `<Tab>` completes in the order of that list.
 
-`:Bureauless` is for the plugin itself: `:Bureauless health` runs `:checkhealth bureauless` (Neovim version, the terminal library, `claude`, tmux settings), `:Bureauless debug` saves a report for a bug report (see [Reporting a bug](#reporting-a-bug)), and `:Bureauless reload` is for [working on the plugin](#working-on-the-plugin). `:help bureauless` has the reference.
+Anything else is a prompt: `:BL fix the tests` sends it to the session shown in the tab while that session has had only commands so far, and otherwise starts a new session with it. Any other `/word` is one of Claude's commands, sent the same way (`:BL /init`); one that Claude does not know is an error. Leading `-` words are `claude` flags and start a new session, with a prompt after `--`: `:BL --model haiku -- fix the tests`.
+
+For the plugin itself: `:BL /health` runs `:checkhealth bureauless` (Neovim version, the terminal library, `claude`, tmux settings), `:BL /debug` saves a report for a bug report (see [Reporting a bug](#reporting-a-bug)), and `:BL /reload` is for [working on the plugin](#working-on-the-plugin). `:help bureauless` has the reference.
 
 The session shows as two windows on its buffer: the conversation above, and below it the prompt box with Claude's mode line, or a dialog when one is open, always in view however far up the conversation is scrolled. `<C-w>k` and `<C-w>j` (and any mapping of yours to them) move between the two, as do `j`, `k` and any motion past the border between them; coming from another window always lands on the prompt. The one with the focus gets a frame in the background, the text keeping its colors: the prompt box's border rows and the window's first and last columns in `BureaulessFocus` (cyan), or the conversation's first and last rows and columns in `BureaulessFocusLog` (yellow). A selection stays in the window it started in, and the page keys (`<PageUp>`, `<PageDown>`, `<C-f>`, `<C-b>`, `<C-d>`, `<C-u>`) scroll the window they are typed in without leaving it. `:q` in either closes both. Splitting either one divides the whole session and opens an empty buffer in the new window, which `on_split = function(win) ... end` can change. `split = false` keeps one window.
 
@@ -88,7 +90,7 @@ There are only Neovim's own modes. Normal mode moves around, insert mode talks t
 
 The buffer is named after the session, `Bureauless | <session name>`, so the statusline shows it.
 
-A new session starts in insert mode in the prompt box, ready for typing. When a dialog opens while you are in normal mode in Claude's window, you go to insert mode, where it takes keys, and back to normal mode when it closes (`auto_insert = false` turns both off). Dialogs you open yourself, like a `/` command's panel or the picker of `:BL resume`, take keys at once. Ones Claude opens by itself, such as permission prompts, ignore keys for a second, so a key meant for normal mode cannot answer them; `:` still opens the command line. In insert mode, a dialog that opens or closes leaves you there.
+A new session starts in insert mode in the prompt box, ready for typing. When a dialog opens while you are in normal mode in Claude's window, you go to insert mode, where it takes keys, and back to normal mode when it closes (`auto_insert = false` turns both off). Dialogs you open yourself, like a `/` command's panel or the picker of `:BL /resume`, take keys at once. Ones Claude opens by itself, such as permission prompts, ignore keys for a second, so a key meant for normal mode cannot answer them; `:` still opens the command line. In insert mode, a dialog that opens or closes leaves you there.
 
 Mappings you made for terminal mode work in insert mode here too, as in a terminal: a key that opens a floating terminal opens it from the prompt as well (`terminal_maps`).
 
@@ -129,13 +131,13 @@ Files that Claude hands to an editor (`/memory`, `/keybindings`) open in a split
 
 Closing the window (`:q`) only hides the buffer, and Claude keeps running: `:b Bureauless` brings it back. Quitting Neovim ends it, together with the reply and the commands it is running; `/resume` brings back the conversation, not those. So Neovim refuses `:qa` while Claude is replying, waits for permission or has something in the background, like it does for unsaved changes. `:qa!` quits anyway, and `guard_quit = false` turns this off.
 
-`:BL close` ends Claude, stops its background commands, removes the buffer and puts back the buffer the window showed before. `/exit` does the same, but Claude asks first when something still runs. The conversation is kept by Claude, for `/resume`. To do something else with the window, for example open the file explorer when there was nothing in it before:
+`:BL /close` ends Claude, stops its background commands, removes the buffer and puts back the buffer the window showed before. `/exit` does the same, but Claude asks first when something still runs. The conversation is kept by Claude, for `/resume`. To do something else with the window, for example open the file explorer when there was nothing in it before:
 
 ```lua
 on_close = function(win, empty) if empty then vim.cmd.edit('.') end end
 ```
 
-`/background` moves Claude out of Neovim, so the buffer closes too. What Claude printed about it stays in a small buffer: Enter copies `claude attach <id>` to the clipboard and closes it. `:BL attach <id>` brings the session back into a buffer.
+`/background` moves Claude out of Neovim, so the buffer closes too. What Claude printed about it stays in a small buffer: Enter copies `claude attach <id>` to the clipboard and closes it. `:BL /attach <id>` brings the session back into a buffer.
 
 ## Configuration
 
@@ -212,11 +214,11 @@ Each session buffer has `vim.b.bureauless_job_pid`, the pid of the `claude` proc
 
 ## Working on the plugin
 
-`:Bureauless reload` reloads the plugin's Lua code and restarts every open session on it, in the same window and on the same conversation (`claude --resume`). A reply in progress is cut off.
+`:BL /reload` reloads the plugin's Lua code and restarts every open session on it, in the same window and on the same conversation (`claude --resume`). A reply in progress is cut off.
 
 ## Reporting a bug
 
-When the buffer and Claude disagree, run `:Bureauless debug` right away, before closing or reloading anything. It saves Claude's hidden screen, the plugin's state, the keys it sent and Claude's recent raw output to a file readable only by you, and prints its path. The file holds conversation text: read it before attaching it to an issue.
+When the buffer and Claude disagree, run `:BL /debug` right away, before closing or reloading anything. It saves Claude's hidden screen, the plugin's state, the keys it sent and Claude's recent raw output to a file readable only by you, and prints its path. The file holds conversation text: read it before attaching it to an issue.
 
 ## Tests
 

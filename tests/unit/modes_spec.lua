@@ -125,12 +125,12 @@ return {
     e.keys('2')
     t.eq('2', e.sent())
   end, { auto_insert = true }, { 'trust' }),
-  [':Bureauless debug writes a report of the screen, the state and recent traffic'] = with(function(t, e)
+  [':BL /debug writes a report of the screen, the state and recent traffic'] = with(function(t, e)
     e.keys('ihi')
     e.screen('X')
     -- the path message is long enough to wait for a key, which would block the next request
     e.lua("vim.notify = function() end; vim.env.XDG_STATE_HOME = vim.fn.tempname(); "
-      .. "vim.cmd.runtime('plugin/bureauless.lua'); vim.cmd('Bureauless debug')")
+      .. "vim.cmd.runtime('plugin/bureauless.lua'); vim.cmd('BL /debug')")
     local path = e.lua("return vim.g.bureauless_last_debug")
     t.ok(path and vim.fn.filereadable(path) == 1, 'no report: ' .. tostring(path))
     local text = table.concat(vim.fn.readfile(path), '\n')
@@ -223,6 +223,18 @@ return {
     t.eq('', e.sent())
     t.eq(false, e.hidden())
   end),
+  ['a new session takes prompts from the command line, through commands'] = with(function(t, e)
+    t.eq(true, e.lua('return S:fresh()'))
+    e.keys('i/model<CR>', 200)
+    t.eq(false, e.lua('return S.prompted or false'), 'a command is not a prompt')
+  end),
+  ['a typed prompt ends that'] = with(function(t, e)
+    e.keys('ihi<CR>', 200)
+    t.eq(true, e.lua('return S.prompted'))
+  end),
+  ['a resumed session is an earlier conversation, never fresh'] = with(function(t, e)
+    t.eq(true, e.lua('return S.prompted'))
+  end, nil, { '--resume' }),
   ['<C-g> gives the prompt box the whole window, and gives it back'] = with(function(t, e)
     local function heights() return e.lua('return { vim.api.nvim_win_get_height(S.box_win), '
       .. 'require("bureauless.panes").height(S) }') end

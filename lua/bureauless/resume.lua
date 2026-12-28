@@ -1,4 +1,4 @@
--- The conversations `claude --resume` offers for the current folder, newest first, so `:BL resume`
+-- The conversations `claude --resume` offers for the current folder, newest first, so `:BL /resume`
 -- can take one by position or title.
 local M = {}
 
@@ -71,7 +71,7 @@ function M.resolve(arg)
   return arg
 end
 
---- Completion of `:BL resume <title>`: titles that start with what follows the command, each
+--- Completion of `:BL /resume <title>`: titles that start with what follows the command, each
 --- from the word being typed on.
 function M.complete(lead, line)
   local typed = line:match('^%s*%S+%s+%S+%s+(.*)$') or ''

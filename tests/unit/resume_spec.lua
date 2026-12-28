@@ -1,4 +1,4 @@
--- :BL resume picks a saved conversation by position or title, as Claude's picker lists them.
+-- :BL /resume picks a saved conversation by position or title, as Claude's picker lists them.
 local resume = require('bureauless.resume')
 
 local ID = { 'aaaaaaaa-0000-4000-8000-000000000001', 'bbbbbbbb-0000-4000-8000-000000000002',
@@ -43,26 +43,26 @@ return {
   end,
   ['titles complete in list order, from the word being typed'] = function(t)
     setup()
-    t.eq({ 'Fix the "parser"', 'named one', '/clear', 'named, no prompt' }, resume.complete('', 'BL resume '))
-    t.eq({ 'the "parser"' }, resume.complete('the', 'BL r Fix the'))
-    t.eq({}, resume.complete('x', 'BL resume x'))
+    t.eq({ 'Fix the "parser"', 'named one', '/clear', 'named, no prompt' }, resume.complete('', 'BL /resume '))
+    t.eq({ 'the "parser"' }, resume.complete('the', 'BL /r Fix the'))
+    t.eq({}, resume.complete('x', 'BL /resume x'))
   end,
   ['no saved conversations lists none'] = function(t)
     require('bureauless.config').setup({ env = { CLAUDE_CONFIG_DIR = vim.fn.tempname() } })
     t.eq({}, resume.list())
     t.eq('0', resume.resolve('0'))
   end,
-  [':BL r and :BL resume open the resolved conversation'] = function(t)
+  [':BL /r and :BL /resume open the resolved conversation'] = function(t)
     setup()
     local bl, got = require('bureauless'), {}
     local real = bl.open
     bl.open = function(args) got[#got + 1] = args end
     vim.g.loaded_bureauless = nil
     vim.cmd.runtime('plugin/bureauless.lua')
-    vim.cmd('BL r 1')
-    vim.cmd('BL resume Fix the "parser"')
-    vim.cmd('BL resume')
-    vim.cmd('BL resume --model haiku')
+    vim.cmd('BL /r 1')
+    vim.cmd('BL /resume Fix the "parser"')
+    vim.cmd('BL /resume')
+    vim.cmd('Bureauless /resume --model haiku')
     bl.open = real
     t.eq({ { '--resume', ID[2] }, { '--resume', ID[1] }, { '--resume' }, { '--resume', '--model', 'haiku' } }, got)
   end,

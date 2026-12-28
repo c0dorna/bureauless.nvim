@@ -114,8 +114,10 @@ function M.open(args, prev)
     waiting = {}, shadow = '', claude_cur = 0, lkl = 0, dirty_edit = false, args = args,
     sent = {}, extra_rows = 0,
   }, Session)
-  -- A known session id lets :Bureauless reload reopen the same conversation.
-  if not vim.iter(args):any(function(a) return SESSION_FLAGS[a:match('^[^=]*')] end) then
+  -- A known session id lets `:BL /reload` reopen the same conversation.
+  if vim.iter(args):any(function(a) return SESSION_FLAGS[a:match('^[^=]*')] end) then
+    self.prompted = true -- an earlier conversation: a prompt from the command line starts a new one
+  else
     self.session_id = uuid()
     args = vim.list_extend({ '--session-id', self.session_id }, args)
   end
@@ -421,10 +423,10 @@ end
 local FRAME_START, FRAME_END = '\27[?2026h', '\27[?2026l'
 local FRAME_MAX_MS = 200 -- a frame open for longer is shown as it is
 
--- What `:Bureauless debug` keeps of the traffic: the last bytes of output and keys sent.
+-- What `:BL /debug` keeps of the traffic: the last bytes of output and keys sent.
 local LOG_BYTES, LOG_KEYS = 200000, 300
 
---- Remembers recent output for `:Bureauless debug`, dropping the oldest beyond LOG_BYTES.
+--- Remembers recent output for `:BL /debug`, dropping the oldest beyond LOG_BYTES.
 function Session:log_output(data)
   local log = self.out_log or { size = 0 }
   self.out_log = log
@@ -821,6 +823,7 @@ function Session:flush()
     texts[r + 1] = rows[r + 1].text
   end
   local crow, ccol = vt:cursor()
+  self:check_unknown(texts)
   local reg = self:locate(texts, crow, ccol)
   self:park_field(reg)
   if self.park then reg = nil end -- still choosing: the field is one more option
@@ -1349,6 +1352,44 @@ end
 function Session:claude_prompt_empty()
   local text, cut = self:screen_text()
   return not cut and text ~= nil and not text:find('%S')
+end
+
+--- Whether a prompt from the command line may go to this session instead of a new one: it
+--- has had no text prompt yet (commands only), and nothing is typed in its prompt box.
+function Session:fresh()
+  return not (self.prompted or self.exited or self.destroyed) and self.region ~= nil and not self.region.field
+    and self.shadow == '' and not self.dirty_edit
+end
+
+--- Submits `text` as a prompt, as if typed into the prompt box.
+function Session:say(text)
+  if text:find('^/') then self.command_at = uv.now() else self.prompted = true end
+  self.follow = true
+  self:send(text)
+  self:send('\r', true)
+end
+
+--- Watches for Claude's answer to an unknown command, `command` (`/name`), to report it as an
+--- error. `close`: the session was opened only for it, and goes with it.
+function Session:watch_unknown(command, close)
+  self.unknown = { text = 'Unknown command: ' .. command, close = close, till = uv.now() + 15000 }
+end
+
+function Session:check_unknown(texts)
+  local u = self.unknown
+  if not u then return end
+  if uv.now() > u.till then self.unknown = nil return end
+  for _, t in ipairs(texts) do
+    local _, e = t:find(u.text, 1, true)
+    if e and not t:sub(e + 1, e + 1):find('%S') then -- `/x` is not `/xy`
+      self.unknown = nil
+      vim.schedule(function()
+        vim.notify('bureauless: ' .. u.text:gsub('^Unknown', 'unknown'), vim.log.levels.ERROR)
+        if u.close and not self.destroyed then self:close() end
+      end)
+      return
+    end
+  end
 end
 
 --- Whether messages wait in Claude's queue, for sending once it is done.
@@ -2008,6 +2049,7 @@ function Session:submit()
   local rel, col = self:cursor_in_region()
   local before = rel and lines[rel + 1]:sub(1, col) or ''
   if self.shadow:find('^/') then self.command_at = uv.now() end -- may open a dialog
+  if self.shadow:find('%S') and not self.shadow:find('^/') then self.prompted = true end
   self.follow = true -- the conversation shows the answer, however far up it was scrolled
   self:send('\r', true)
   -- Enter can also pick a completion (/command, @file) or, after a backslash, break the
