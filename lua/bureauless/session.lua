@@ -1271,6 +1271,31 @@ function Session:update_modifiable()
   self:block_edits(not on)
 end
 
+--- Puts `lines` in place of the region's, each row keeping the prefix Claude draws before
+--- it (the marker, the indent of the lines after the first): replaced lines lose their marks,
+--- which would shift them sideways until Claude draws them again.
+function Session:set_region(lines)
+  local r = self.region
+  local pre = {}
+  if r.count > 0 then
+    for _, m in ipairs(api.nvim_buf_get_extmarks(self.buf, ns_prefix, { r.start, 0 }, { r.start + r.count - 1, -1 },
+      { details = true })) do
+      if m[4].virt_text_pos == 'inline' then pre[m[2] - r.start + 1] = m[4].virt_text end
+    end
+  end
+  api.nvim_buf_set_lines(self.buf, r.start, r.start + r.count, false, lines)
+  api.nvim_buf_clear_namespace(self.buf, ns_prefix, r.start, r.start + #lines)
+  local more = pre[2] or pre[1] and { { (' '):rep(vim.fn.strdisplaywidth(pre[1][1][1])) } }
+  for i = 1, #lines do
+    local vt = pre[i] or i > 1 and more
+    if vt then
+      api.nvim_buf_set_extmark(self.buf, ns_prefix, r.start + i - 1, 0,
+        { virt_text = vt, virt_text_pos = 'inline', right_gravity = false })
+    end
+  end
+  r.count = #lines
+end
+
 function Session:region_lines()
   return api.nvim_buf_get_lines(self.buf, self.region.start, self.region.start + self.region.count, false)
 end
@@ -1392,8 +1417,7 @@ function Session:sync()
   if fixed ~= new then
     new, lines = fixed, vim.split(fixed, '\n', { plain = true })
     self.rendering = true
-    api.nvim_buf_set_lines(self.buf, self.region.start, self.region.start + self.region.count, false, lines)
-    self.region.count = #lines
+    self:set_region(lines)
     self.rendering = false
     if rel then
       local before = vim.split(fixed:sub(1, at2), '\n', { plain = true })
@@ -1442,8 +1466,8 @@ function Session:undo(n, redo)
   local lines = vim.split(text, '\n', { plain = true })
   self.rendering = true
   vim.bo[self.buf].modifiable = true
-  api.nvim_buf_set_lines(self.buf, self.region.start, self.region.start + self.region.count, false, lines)
-  self.region.count, self.rendering = #lines, false
+  self:set_region(lines)
+  self.rendering = false
   local win, row, col = self:win(), input.position(lines, cur)
   if win then pcall(api.nvim_win_set_cursor, win, { self.region.start + row + 1, col }) end
   self.lkl, self.dirty_edit, self.undoing = cur, true, true

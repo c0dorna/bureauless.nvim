@@ -285,6 +285,34 @@ return {
     t.eq('ONE two three', wait_prompt('ONE two three'))
     feed('cc<Esc>')
     t.eq('', wait_prompt(''))
+    -- each line keeps the prefix Claude draws before it (the marker, the indent), also right
+    -- after an undo rewrote the lines, before Claude redraws
+    local ns = api.nvim_get_namespaces()['bureauless.prefix']
+    local function prefixes()
+      local r, out = session.region, {}
+      for i = 1, r.count do
+        local marks = api.nvim_buf_get_extmarks(session.buf, ns, { r.start + i - 1, 0 }, { r.start + i - 1, -1 },
+          { details = true })
+        local vt = {}
+        for _, m in ipairs(marks) do
+          if m[4].virt_text_pos == 'inline' then vt[#vt + 1] = m[4].virt_text[1][1] end
+        end
+        out[i] = table.concat(vt, '|')
+      end
+      return out
+    end
+    feed('ione<C-j>two<C-j>three<Esc>')
+    t.eq('one\ntwo\nthree', wait_prompt('one\ntwo\nthree'))
+    vim.wait(500)
+    local before = prefixes()
+    feed('kdd')
+    t.eq('one\nthree', wait_prompt('one\nthree'))
+    feed('u', 0)
+    t.eq(before, prefixes(), 'right after u')
+    t.eq('one\ntwo\nthree', wait_prompt('one\ntwo\nthree'))
+    feed('ggdddd')
+    feed('cc<Esc>')
+    t.eq('', wait_prompt(''))
   end,
   ['7l3 gg and G stay in the prompt box, \\g and \\G go to the ends of the conversation'] = function(t)
     setup(t)
