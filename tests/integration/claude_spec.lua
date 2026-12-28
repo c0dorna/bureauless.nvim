@@ -541,6 +541,17 @@ return {
     for _ = 1, 7 do feed('dd') end
     feed('cc<Esc>')
     t.eq('', wait_prompt(''))
+    -- a paste where it cannot land (the read-only conversation) leaves nothing behind that
+    -- would make later typing a paste
+    feed('\\g')
+    pcall(api.nvim_paste, 'pasted where it cannot go', true, -1)
+    feed('<C-w>j')
+    feed('i' .. ('a typed line<C-j>'):rep(20) .. 'end<Esc>', 1500)
+    t.ok(not (claude_prompt() or ''):find('[Pasted text', 1, true), claude_prompt())
+    feed('ggdddd')
+    for _ = 1, 10 do feed('2dd', 50) end
+    feed('cc<Esc>')
+    t.eq('', wait_prompt(''))
   end,
   ['7o a large paste is folded as in Claude and sent whole'] = function(t)
     setup(t)

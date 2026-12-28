@@ -43,6 +43,7 @@ local GROW_ROWS, GROW_MAX, BOX_MARGIN = 50, 1000, 8
 local REDRAW_MS = 1000 -- how long Claude may take to draw on a resized screen
 local HINT_MS = 2500
 local ECHO_MS = 2000 -- longest wait for typed text to show up before a key like <CR>
+local PASTE_MS = 2000 -- a paste counts for the sync that follows it, never for later edits
 -- The prompt box must stay gone this long before it counts as a dialog: it may only be a
 -- frame caught mid-redraw.
 local DIALOG_MS = 150
@@ -64,11 +65,17 @@ Session.__index = Session
 local M = { by_buf = {} }
 
 -- Pastes from the terminal (<C-S-v>, a middle click) arrive through vim.paste: note them for
--- the session whose buffer takes them. Wrapped once, whatever the reloads.
+-- the session whose buffer takes them. Wrapped once, whatever the reloads. A paste that
+-- landed in the prompt has its sync waiting; one that did not (the read-only conversation)
+-- is forgotten, or the next edit typed, however much later, would go to Claude as a paste.
 vim._bureauless_paste = vim._bureauless_paste or vim.paste
 vim.paste = function(lines, phase)
   local s = M.by_buf[api.nvim_get_current_buf()]
-  if s then s.pasted = true end
+  if s then
+    s.pasted = uv.now()
+    -- scheduled first: the paste throws where the buffer is read-only
+    vim.schedule(function() if not s.dirty_edit then s.pasted = nil end end)
+  end
   return vim._bureauless_paste(lines, phase)
 end
 
@@ -1491,7 +1498,7 @@ end
 --- (see `vim.paste` below), or a register put with p, P or <C-r>: the text is a register's,
 --- give or take the few characters the edit's ends may have shifted by.
 function Session:was_pasted(text)
-  if self.pasted then return true end
+  if self.pasted and uv.now() - self.pasted < PASTE_MS then return true end
   local function trim(x) return (x:gsub('^\n+', ''):gsub('\n+$', '')) end
   text = trim(text)
   for _, reg in ipairs({ '"', '0', '-', vim.v.register }) do
