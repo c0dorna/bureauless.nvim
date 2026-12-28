@@ -71,6 +71,8 @@ return {
       t.ok(vim.wait(20000, function() return #errors > 1 end, 50), 'no error for the new session')
       t.eq('bureauless: unknown command: /nosuchcmd2', errors[2])
       t.ok(vim.wait(5000, function() return api.nvim_get_current_buf() == buf end, 50), 'the new session stayed')
+      t.eq('', h.wait_prompt(''))
+      vim.wait(1000) -- settled, as after `setup`
     end, debug.traceback)
     vim.notify = notify
     if not ok then error(err, 0) end
