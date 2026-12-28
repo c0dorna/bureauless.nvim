@@ -8,16 +8,14 @@ local M = {}
 local ns = api.nvim_create_namespace('bureauless_focus')
 local MIN_LOG = 3 -- fewer rows than this for the log: one window, as without the split
 
--- The focused one's mark: the box's borders, or the rule under the log.
-api.nvim_set_hl(0, 'BureaulessFocus', { default = true, fg = '#5fd7ff', ctermfg = 81 })
-api.nvim_set_hl(0, 'BureaulessFocusLog', { default = true, fg = '#ffd75f', ctermfg = 221 })
+-- The focused one's frame, in the background only: the box's border rows, or the log's first
+-- and last rows, and the first and last columns of either.
+api.nvim_set_hl(0, 'BureaulessFocus', { default = true, bg = '#006f7a', ctermbg = 30 })
+api.nvim_set_hl(0, 'BureaulessFocusLog', { default = true, bg = '#6f6000', ctermbg = 58 })
 
 --- The rows between the two take the buffer's background, not the status line's.
 local function separator_colors()
-  local bg = api.nvim_get_hl(0, { name = 'Normal', link = false }).bg
-  local fg = api.nvim_get_hl(0, { name = 'BureaulessFocusLog', link = false }).fg
-  api.nvim_set_hl(0, 'BureaulessSeparator', { bg = bg })
-  api.nvim_set_hl(0, 'BureaulessFocusRule', { fg = fg, bg = bg })
+  api.nvim_set_hl(0, 'BureaulessSeparator', { bg = api.nvim_get_hl(0, { name = 'Normal', link = false }).bg })
 end
 separator_colors()
 api.nvim_create_autocmd('ColorScheme', {
@@ -35,26 +33,113 @@ function M.height(s)
   return api.nvim_win_get_height(s.box_win) + api.nvim_win_get_height(s.log_win) + 1
 end
 
-local function separator(s)
-  if not valid(s.log_win) then return end
-  local focused = api.nvim_get_current_win() == s.log_win
-  vim.wo[s.log_win].statusline = focused and '%#BureaulessFocusRule#%{repeat("─", winwidth(0))}'
-    or '%#BureaulessSeparator# '
+local sessions = setmetatable({}, { __mode = 'v' }) -- buffer -> session, for drawing the frame
+
+--- Byte range of the character on display column `col` (0-based) of `line`, if it reaches it.
+local function cell(line, col)
+  local w, i = 0, 1
+  while i <= #line do
+    local ch = line:match('^[%z\1-\127\194-\244][\128-\191]*', i) or line:sub(i, i)
+    local cw = ch == '\t' and 8 - w % 8 or vim.fn.strdisplaywidth(ch)
+    if col < w + cw then return i - 1, i - 1 + #ch end
+    w, i = w + cw, i + #ch
+  end
 end
 
---- Marks the box's borders (the rules above and below the prompt) when the box has the focus.
-local function mark(s)
-  api.nvim_buf_clear_namespace(s.buf, ns, 0, -1)
-  if s.box_top and api.nvim_get_current_win() == s.box_win then
-    local lines = api.nvim_buf_get_lines(s.buf, s.box_top, -1, false)
-    for i, l in ipairs(lines) do
-      if l:find('^─') then
-        api.nvim_buf_set_extmark(s.buf, ns, s.box_top + i - 1, 0, { line_hl_group = 'BureaulessFocus', priority = 200 })
-        if i > 1 then break end
+--- The inline text drawn before `row`'s text (the prompt's marker or indent), as chunks.
+local function prefix(buf, row)
+  local chunks = {}
+  local marks = api.nvim_buf_get_extmarks(buf, -1, { row, 0 }, { row, 0 }, { details = true, type = 'virt_text' })
+  for _, m in ipairs(marks) do
+    if m[4].virt_text_pos == 'inline' then vim.list_extend(chunks, m[4].virt_text) end
+  end
+  return chunks
+end
+
+--- The frame of the focused one of the pair `win`, rows `top` to `last` (0-based) shown: as
+--- { row, col, end_col } for text, or { row, win_col, text, hl } for cells drawn over (inline
+--- text, or past the text's end).
+function M.frame(s, win, top, last)
+  local out, lines = {}, api.nvim_buf_get_lines(s.buf, top, last + 1, false)
+  local width = api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff
+  for i, line in ipairs(lines) do
+    local row = top + i - 1
+    local pre = prefix(s.buf, row)
+    if win == s.log_win and (row == top or row == last) or win == s.box_win and line:find('^─') then
+      -- the whole row: its text, then blanks to the edge (ephemeral marks cannot fill a row)
+      local used = vim.fn.strdisplaywidth(line)
+      for _, chunk in ipairs(pre) do used = used + vim.fn.strdisplaywidth(chunk[1]) end
+      if #line > 0 then out[#out + 1] = { row, col = 0, end_col = #line } end
+      if used < width then out[#out + 1] = { row, win_col = used, text = (' '):rep(width - used) } end
+    end
+    for _, c in ipairs({ 0, width - 1 }) do
+      local at, done = 0, false
+      for _, chunk in ipairs(pre) do
+        local b, e = cell(chunk[1], c - at)
+        if b then
+          out[#out + 1] = { row, win_col = c, text = chunk[1]:sub(b + 1, e), hl = chunk[2] }
+          done = true
+          break
+        end
+        at = at + vim.fn.strdisplaywidth(chunk[1])
+      end
+      if not done then
+        local b, e = cell(line, c - at)
+        out[#out + 1] = b and { row, col = b, end_col = e } or { row, win_col = c, text = ' ' }
       end
     end
   end
+  return out
+end
+
+-- Above the colors of Claude's text (extmarks of the default priority), so its background wins.
+local PRIORITY = 10000
+local drawing = {} -- window -> { group, row -> marks } for the redraw going on
+
+api.nvim_set_decoration_provider(ns, {
+  on_win = function(_, win, buf, top)
+    drawing[win] = nil
+    local s = sessions[buf]
+    if not (s and not s.destroyed and M.active(s) and win == api.nvim_get_current_win()) then return false end
+    if win ~= s.log_win and win ~= s.box_win then return false end
+    local last = win == s.box_win and api.nvim_buf_line_count(buf) - 1
+      or api.nvim_win_text_height(win, { start_row = top, max_height = api.nvim_win_get_height(win) }).end_row
+    if win == s.log_win and s.box_top then last = math.min(last, s.box_top - 1) end
+    local rows = { group = win == s.box_win and 'BureaulessFocus' or 'BureaulessFocusLog' }
+    for _, m in ipairs(M.frame(s, win, top, last)) do
+      rows[m[1]] = rows[m[1]] or {}
+      table.insert(rows[m[1]], m)
+    end
+    drawing[win] = rows
+    return true
+  end,
+  -- highlights put in place by the line being drawn, which is where they take effect
+  on_line = function(_, win, buf, row)
+    local rows = drawing[win]
+    local group = rows and rows.group
+    for _, m in ipairs(rows and rows[row] or {}) do
+      local opts = { ephemeral = true, priority = PRIORITY }
+      if m.col then
+        opts.end_col, opts.hl_group = m.end_col, group
+      else
+        local hl = type(m.hl) == 'table' and vim.list_extend(vim.deepcopy(m.hl), { group }) or { m.hl, group }
+        opts.virt_text, opts.virt_text_win_col = { { m.text, m.hl and hl or group } }, m.win_col
+      end
+      pcall(api.nvim_buf_set_extmark, buf, ns, row, m.col or 0, opts)
+    end
+  end,
+})
+
+local function separator(s)
+  if valid(s.log_win) then vim.wo[s.log_win].statusline = '%#BureaulessSeparator# ' end
+end
+
+--- After a focus change: both windows are drawn again, with or without their frame.
+local function mark(s)
   separator(s)
+  for _, w in ipairs({ s.box_win, s.log_win }) do
+    if valid(w) then pcall(api.nvim__redraw, { win = w, valid = false, flush = false }) end
+  end
 end
 
 --- Opens the log above the box, when there is room for both.
@@ -70,6 +155,7 @@ end
 
 --- Splits the session's window `win` into the pair; `win` becomes the box.
 function M.attach(s, win)
+  sessions[s.buf] = s
   s.box_win = win
   split(s)
   local group = s.augroup

@@ -392,9 +392,29 @@ return {
     feed('3j')
     t.eq(box, api.nvim_get_current_win())
     api.nvim_del_autocmd(id)
-    -- the focused box's borders are marked
-    local ns = api.nvim_get_namespaces()['bureauless_focus']
-    t.eq(2, #api.nvim_buf_get_extmarks(session.buf, ns, 0, -1, {}), 'top and bottom border')
+    -- the focused one is framed: the box on its border rows, the log on its first and last
+    -- rows, both on their first and last columns
+    local panes = require('bureauless.panes')
+    local function whole(win, top, last) -- rows painted edge to edge
+      local out, lines = {}, api.nvim_buf_get_lines(session.buf, top, last + 1, false)
+      for _, m in ipairs(panes.frame(session, win, top, last)) do
+        local line = lines[m[1] - top + 1]
+        if (m.col == 0 and m.end_col == #line and #line > 3) or (m.win_col == 0 and #m.text > 3) then
+          out[#out + 1] = m[1]
+        end
+      end
+      return out
+    end
+    local n = api.nvim_buf_line_count(session.buf)
+    local rows = whole(box, session.box_top, n - 1)
+    t.eq(2, #rows, 'the box: its two borders')
+    t.eq(session.box_top, rows[1])
+    t.eq({ 0, 9 }, whole(log, 0, 9), 'the log: its first and last rows')
+    local edges = 0
+    for _, m in ipairs(panes.frame(session, log, 0, 9)) do
+      if m.win_col == 0 or m.col == 0 or (m.win_col or -1) > 0 and #m.text == 1 or m.col and m.col > 0 then edges = edges + 1 end
+    end
+    t.ok(edges >= 20, 'the log: both columns on every row')
     -- Visual mode: G in the log, k out of the box stop at the edge
     feed('<C-w>k\\gvG')
     t.eq(log, api.nvim_get_current_win())
