@@ -128,6 +128,25 @@ Insert mode ~
                         the same while messages are queued.
   <M-r>                 Search earlier prompts.
 
+                                                     *bureauless-dialogs*
+In a dialog, insert mode picks and types nothing by accident. <Up> <Down> `j`
+`k` <PageUp> <PageDown> move between the options, <Left> <Right> <Tab>
+<S-Tab> between the questions of a set. <Space> toggles, option numbers pick,
+<CR> confirms (or checks, where several can be picked), <Esc> goes to normal
+mode. Other menus also take their own ctrl and alt chords; questions take
+none, and ctrl+g (an editor inside Claude) does nothing anywhere. Other
+letters do nothing.
+
+Typing only starts on purpose. On a question's free text option ("Type
+something else") a type key (`a i A I o O c C`) or <CR> starts it, and so
+does staying on the option for a second. The cursor goes to where typing
+stopped last time, or to the start. A search (`/resume`) takes typing after a
+type key too, or `/` where the menu says "/ to search": <CR> confirms the
+selected entry. Leaving insert mode while typing (<Esc>, <C-c>, or a mapping
+such as `jk`) goes back to picking; on the free text option the second starts
+again only once you move off it and back. Another <Esc> goes to normal mode.
+In normal mode on the free text option, `i` `a` `A` type into it at once.
+
 The session shows as two windows on its buffer: the conversation above, the
 prompt box (or a dialog) below, always in view. |CTRL-W_k| and |CTRL-W_j|, and
 `j`, `k` or any motion past the border, move between them; coming from another

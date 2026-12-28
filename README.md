@@ -83,8 +83,8 @@ There are only Neovim's own modes. Normal mode moves around, insert mode talks t
 | | Normal mode | Insert mode |
 |---|---|---|
 | Prompt box | Every motion, scrolling, search, yank, in the whole buffer | Types the prompt; the cursor stays in the box |
-| Question, permission prompt, menu | The same; nothing is picked by accident | Arrow keys pick an option, `<CR>` confirms |
-| ...with a text field in focus | The same, and the field can be edited like any text | Types into the field; `<Up>` and `<Down>` at its edges go to the other options |
+| Question, permission prompt, menu | The same; nothing is picked by accident | Arrow keys, `j` and `k` pick an option, `<CR>` confirms (or checks it, where several can be picked); nothing is typed until a type key asks for it |
+| ...with a text field in focus | The same, and the field can be edited like any text | Types into the field; `<Up>` and `<Down>` at its edges go to the other options, `<Esc>` and `<C-c>` go back to picking |
 
 The buffer is named after the session, `Bureauless | <session name>`, so the statusline shows it.
 
@@ -116,7 +116,9 @@ Mappings you made for terminal mode work in insert mode here too, as in a termin
 | insert | `<M-s>`, or `<C-CR>` while messages are queued | Send queued messages and the draft now |
 | insert | `<M-r>` | Search earlier prompts |
 
-In a dialog, other keys typed in insert mode go to Claude too: option numbers, `<Space>` to toggle, ctrl and alt chords, `<PageUp>` and `<PageDown>`, the keys named in its last line, the text of a search field such as the one in `/resume`. Where the last line of a dialog says "esc to close", the buffer shows the key that does it here, `<C-c>`. Without a text field the cursor is hidden (needs `termguicolors`), and `j`, `k`, `<C-n>` and `<C-p>` do nothing, since Claude would take them for arrow keys.
+In a dialog, insert mode picks and types nothing by accident. `<Up>`, `<Down>`, `j` and `k` move between the options (also `<PageUp>` and `<PageDown>`), `<Left>`, `<Right>`, `<Tab>` and `<S-Tab>` between the questions of a set, `<Space>` toggles, option numbers pick, `<CR>` confirms (or checks, where several can be picked) and `<Esc>` goes to normal mode. Other menus also take their own ctrl and alt chords (ctrl+a "all projects" in `/resume`); questions take none, and ctrl+g, which would open an editor inside Claude, does nothing anywhere. Other letters do nothing. Where the last line of a dialog says "esc to close", the buffer shows the key that does it here, `<C-c>`. While picking, the cursor is hidden (needs `termguicolors`).
+
+Typing only starts on purpose. On a question's free text option ("Type something else"), a type key (`a` `i` `A` `I` `o` `O` `c` `C`) or `<CR>` starts typing, and so does staying on the option for a second; the cursor goes to where typing stopped last time, or to the start. A search, such as the one in `/resume`, takes typing after a type key too (or `/` where the menu says "/ to search"), since `<CR>` confirms the selected entry. Leaving insert mode while typing (`<Esc>`, `<C-c>`, or a mapping such as `jk`) goes back to picking, and on the free text option the second starts again only once you move off it and back; another `<Esc>` goes to normal mode. In normal mode on the free text option, `i`, `a` and `A` type into it at once.
 
 When a dialog comes up while you are typing, it ignores your keys until you pause for a moment, so that they cannot answer a question you have not read. Panels you open yourself with a command, such as `/usage`, take keys at once.
 

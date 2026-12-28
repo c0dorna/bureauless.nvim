@@ -83,6 +83,9 @@ return {
       end
     end
     feed('izq<Esc>')
+    vim.wait(500)
+    t.ok(not screen_has('zq'), 'letters reached the search before a type key')
+    feed('iizq<Esc>') -- the second i asks for the search
     t.ok(vim.wait(3000, function() return screen_has('zq') end, 50), 'typing did not reach the dialog search')
     t.eq(false, session.dialog_insert)
     -- Claude's Esc: clear the search, leave the search field, close the list
@@ -210,8 +213,8 @@ return {
       end
     end
     vim.keymap.set('i', '(', '()<C-g>U<Left>', { buffer = session.buf })
-    feed('izq <Esc>')
-    feed('i(in<Esc>')
+    feed('iazq <Esc>')
+    feed('ia(in<Esc>')
     vim.keymap.del('i', '(', { buffer = session.buf })
     t.ok(vim.wait(3000, function() return search() == 'zq (in)' end, 50), 'search shows ' .. tostring(search()))
     for _ = 1, 4 do
@@ -790,7 +793,7 @@ return {
     feed('jk<CR>')
     t.eq('1', option(), 'normal mode leaves the question alone')
     feed('ijk<Esc>')
-    t.eq('1', option(), 'letters do not pick an option')
+    t.ok(selects('1'), 'j and k move without picking an option')
     feed('i<Down><Esc>')
     t.ok(selects('2'), 'down did not move the selection')
     feed('i<Up><Esc>')
@@ -838,7 +841,7 @@ return {
     feed('dd')
     t.eq('', wait_prompt(''))
   end,
-  ['9 typing a letter in a question goes to its free text option, edited like the prompt'] = function(t)
+  ['9 letters typed in a question reach nothing'] = function(t)
     setup(t)
     fake.on('ask again', { { tool = 'AskUserQuestion', input = { questions = { { question = 'Favourite fruit?',
       header = 'Fruit', multiSelect = false, options = { { label = 'Apple', description = 'Crisp' },
@@ -846,21 +849,91 @@ return {
     feed('iask again<CR><Esc>')
     t.ok(vim.wait(20000, function() return session.selected ~= nil end, 50), 'no question appeared')
     vim.wait(1200) -- a dialog Claude opens by itself ignores keys for a moment
-    feed('imango<Esc>')
-    t.ok(vim.wait(3000, function() return session.region and session.region.field end, 50), 'the option was not taken as a field')
-    t.eq('mango', session:region_lines()[1])
-    feed('A smoothie<Esc>')
-    feed('0cwbanana<Esc>')
-    t.ok(vim.wait(3000, function()
-      local rows = {}
-      for r = 0, session.vt.rows - 1 do rows[#rows + 1] = session.vt:row(r).text end
-      return table.concat(rows, '\n'):find('banana smoothie', 1, true) ~= nil
-    end, 50), 'Claude did not get the edit')
-    t.eq('banana smoothie', session:region_lines()[1])
+    feed('imango<C-g><Esc>')
+    vim.wait(800)
+    t.ok(not (session.region and session.region.field), 'a letter went to the free text option')
+    t.ok(not h.screen():find('mango', 1, true), h.screen())
+    t.ok(not h.screen():find('Nvim', 1, true) or h.screen():find('edit in Nvim', 1, true), 'ctrl+g opened an editor')
     session:send('\27', true)
     t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
+    t.eq('', wait_prompt(''))
+  end,
+  ['9 j and k move through a question; its free text option waits before it takes typing'] = function(t)
+    setup(t)
+    _G.bl_session, _G.snaps = session, {}
+    -- insert mode ends with each feed, so what happens inside it is noted along the way
+    local function wait(ms) return '<Cmd>lua vim.wait(' .. ms .. ')<CR>' end
+    local snap = '<Cmd>lua local s = _G.bl_session; _G.snaps[#_G.snaps + 1] = '
+      .. '{ typing = s.region and s.region.field or false, mode = vim.api.nvim_get_mode().mode }<CR>'
+    local function snaps() local got = _G.snaps; _G.snaps = {}; return got end
+    local function screen_has(text) return vim.wait(3000, function() return h.screen():find(text, 1, true) ~= nil end, 50) end
+    fake.on('ask with keys', { { tool = 'AskUserQuestion', input = { questions = { { question = 'Favourite tree?',
+      header = 'Tree', multiSelect = false, options = { { label = 'Oak', description = 'Strong' },
+        { label = 'Elm', description = 'Tall' } } } } } } })
+    feed('iask with keys<CR><Esc>')
+    local function option() return session.selected and session.live[session.selected + 1].text:match('❯ *(%d)') end
+    local function selects(n) return vim.wait(3000, function() return option() == n end, 20) end
+    t.ok(vim.wait(20000, function() return option() end, 50), 'no question appeared')
+    vim.wait(500)
+    feed('il<Esc>')
+    vim.wait(300)
+    t.eq('1', option(), 'a letter must do nothing')
+    t.ok(not h.screen():find('3. l', 1, true), 'a letter must not reach the free text option')
+    feed('ij<Esc>')
+    t.ok(selects('2'), 'j did not move down')
+    feed('ik<Esc>')
+    t.ok(selects('1'), 'k did not move up')
+    -- on the free text option j and k still move, until a second has passed; <C-c> stops typing
+    feed('ijj' .. wait(400) .. snap .. wait(1000) .. snap .. 'abc' .. wait(500) .. '<C-c>' .. wait(400) .. snap
+      .. wait(1300) .. snap .. '<Esc>' .. wait(300) .. snap)
+    t.eq({ { typing = false, mode = 'i' }, { typing = true, mode = 'i' }, { typing = false, mode = 'i' },
+      { typing = false, mode = 'i' }, { typing = true, mode = 'n' } }, snaps())
+    t.ok(screen_has('3. abc'), h.screen())
+    -- from normal mode on the field, typing starts at once; leaving it, k and j still move
+    feed('Ad' .. wait(300) .. snap .. '<Esc>' .. wait(400) .. 'k' .. wait(400) .. snap)
+    t.ok(selects('2'), 'k did not leave the field')
+    -- a letter on the field does nothing; a type key starts typing where it stopped, as <CR> does
+    feed('ij' .. wait(400) .. snap .. 'x' .. wait(400) .. snap .. 'I' .. wait(400) .. snap .. 'x' .. wait(500)
+      .. '<Esc>' .. wait(400) .. '<CR>' .. wait(400) .. snap)
+    t.eq({ { typing = true, mode = 'i' }, { typing = false, mode = 'i' }, { typing = false, mode = 'i' },
+      { typing = false, mode = 'i' }, { typing = true, mode = 'i' }, { typing = true, mode = 'i' } }, snaps())
+    t.ok(screen_has('3. abcdx'), h.screen())
+    session:send('\27', true)
+    t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
+    t.eq('abcdx', wait_prompt('abcdx')) -- Claude keeps the unsent answer in the prompt
+    t.ok(vim.wait(3000, function() return session.shadow == 'abcdx' end, 50), 'buffer did not take it over')
     session:goto_lkl(0)
-    feed('dd')
+    feed('cc<Esc>')
+    t.eq('', wait_prompt(''))
+  end,
+  ['9 a question with several answers: <CR> checks, j and k move, the free text option checks itself'] = function(t)
+    setup(t)
+    _G.bl_session, _G.snaps = session, {}
+    local function wait(ms) return '<Cmd>lua vim.wait(' .. ms .. ')<CR>' end
+    local snap = '<Cmd>lua local s = _G.bl_session; _G.snaps[#_G.snaps + 1] = '
+      .. '{ typing = s.region and s.region.field or false, mode = vim.api.nvim_get_mode().mode }<CR>'
+    local function screen_has(text) return vim.wait(3000, function() return h.screen():find(text, 1, true) ~= nil end, 50) end
+    fake.on('ask for several', { { tool = 'AskUserQuestion', input = { questions = { { question = 'Which birds?',
+      header = 'Birds', multiSelect = true, options = { { label = 'Crow', description = 'Black' },
+        { label = 'Wren', description = 'Small' } } } } } } })
+    feed('iask for several<CR><Esc>')
+    t.ok(vim.wait(20000, function() return session.selected ~= nil end, 50), 'no question appeared')
+    vim.wait(500)
+    feed('i<CR><Esc>')
+    t.ok(screen_has('[✔] Crow'), h.screen())
+    feed('ij<CR><Esc>')
+    t.ok(screen_has('[✔] Wren'), h.screen())
+    feed('ij' .. wait(300) .. snap .. '<CR>' .. wait(300) .. snap .. 'kiwi' .. wait(500) .. '<Esc>' .. wait(400) .. snap
+      .. '<Esc>' .. wait(300) .. snap)
+    t.eq({ { typing = false, mode = 'i' }, { typing = true, mode = 'i' }, { typing = false, mode = 'i' },
+      { typing = true, mode = 'n' } }, _G.snaps)
+    t.ok(screen_has('[✔] kiwi'), h.screen())
+    t.ok(screen_has('Submit'), 'the answer must not have been sent')
+    session:send('\27', true)
+    t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
+    t.eq('kiwi', wait_prompt('kiwi')) -- Claude keeps the unsent answer in the prompt
+    t.ok(vim.wait(3000, function() return session.shadow == 'kiwi' end, 50), 'buffer did not take it over')
+    session:goto_lkl(0)
     feed('cc<Esc>')
     t.eq('', wait_prompt(''))
   end,
@@ -970,7 +1043,7 @@ return {
     t.ok(shows('Estimated cost:'), 'not back on Usage')
     close()
     open('config', 'Settings')
-    feed('ijk<Esc>')
+    feed('iajk<Esc>') -- `a` asks for the search
     t.ok(shows('⌕ jk'), 'the search did not get its letters')
     close()
     open('permissions', 'Permissions')

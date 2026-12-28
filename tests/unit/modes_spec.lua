@@ -205,7 +205,7 @@ return {
     for _, screen in ipairs({ 'X', 'Y', 'S', 'X', 'P' }) do
       e.screen(screen)
       t.eq('i', e.mode(), screen)
-      t.eq(screen == 'X' or screen == 'Y', e.hidden(), 'hidden cursor on ' .. screen)
+      t.eq(screen ~= 'P', e.hidden(), 'hidden cursor on ' .. screen) -- a search waits for a type key
     end
     e.keys('x')
     t.eq('x', e.sent())
@@ -223,14 +223,14 @@ return {
     t.eq('', e.sent())
     t.eq(false, e.hidden())
   end),
-  ['insert mode picks options with the arrow keys only'] = with(function(t, e)
+  ['insert mode picks options with the arrow keys, j and k'] = with(function(t, e)
     e.screen('X')
     e.keys('i')
     t.eq(true, e.hidden())
     for _, k in ipairs({ '<Down>', '<C-n>', '<C-p>', '<Up>', '2', '<CR>' }) do e.keys(k) end
     e.keys('j', 300) -- long enough for the jk mapping to give up
     e.keys('k', 300)
-    t.eq('<B><A>2<CR>', e.sent())
+    t.eq('<B><A>2<CR><B><A>', e.sent())
     e.keys('jk')
     t.eq('n', e.mode())
     t.eq(false, e.hidden())
@@ -249,9 +249,16 @@ return {
       t.eq('', e.sent(), screen)
     end
   end),
-  ['every letter reaches a search field'] = with(function(t, e)
+  ['a search field takes every letter once a type key asks for it'] = with(function(t, e)
     e.screen('S')
     e.keys('i')
+    e.keys('j', 300)
+    e.keys('k', 300)
+    e.keys('q')
+    t.eq('<B><A>', e.sent())
+    t.eq(true, e.hidden())
+    e.keys('a')
+    t.eq(false, e.hidden())
     e.keys('j', 300)
     e.keys('k', 300)
     e.keys('q')

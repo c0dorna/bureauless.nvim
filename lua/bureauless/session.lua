@@ -12,9 +12,10 @@
 -- Only Neovim's own modes exist. Normal mode moves around and never sends a menu key.
 -- Insert mode types: into the prompt box or, while Claude shows a dialog or menu
 -- (permission prompts, /resume, /model), into that. A free text option that has the focus
--- becomes the editable region, exactly like the prompt box. Anywhere else in a dialog each
--- key goes to Claude instead of the buffer. The mode is the user's: it never changes
--- because of something Claude shows.
+-- becomes the editable region, exactly like the prompt box (one reached while picking is
+-- passed over until asked for, see `park_field`). Anywhere else in a dialog each key
+-- goes to Claude instead of the buffer. The mode is the user's: it never changes because
+-- of something Claude shows.
 local config = require('bureauless.config')
 local vterm = require('bureauless.term')
 local input = require('bureauless.input')
@@ -54,6 +55,13 @@ local GUARD_MS, OWN_MS, OWN_PANEL_MS = 400, 1000, 5000
 -- After `auto_insert` switches to insert mode for a dialog Claude opened by itself, keys
 -- meant for normal mode must not answer it.
 local MUTE_MS = 1000
+-- While picking, a free text option is one more option: typing starts after this long on it,
+-- or at once with one of TYPE_KEYS (or <CR>). A search field takes typing only after one.
+local FIELD_MS = 1000
+local TYPE_KEYS = 'aiAIoOcC'
+-- What else picking passes on: moves, <Tab> <S-Tab>, <Space>, option numbers, <CR>.
+local PICK_KEYS = { ['\27[A'] = true, ['\27[B'] = true, ['\27[C'] = true, ['\27[D'] = true, ['\27[5~'] = true,
+  ['\27[6~'] = true, ['\t'] = true, ['\27[Z'] = true, [' '] = true, ['\r'] = true }
 local KEY_UP, KEY_DOWN = '\27[A', '\27[B'
 -- Flags that already pick which conversation Claude opens.
 local SESSION_FLAGS = { ['--resume'] = true, ['-r'] = true, ['--continue'] = true, ['-c'] = true,
@@ -626,7 +634,9 @@ function Session:switch_region(reg, rows, crow, ccol)
     self.shadow = text
   end
   self.claude_cur = input.screen_cursor(self.shadow, saved and self.claude_cur, before or text)
-  self.lkl, self.stale, self.dirty_edit = self.claude_cur, false, false
+  -- typing goes on where it stopped, or at the start of a field never typed into
+  self.lkl = saved and math.min(self.lkl, input.len(self.shadow)) or 0
+  self.stale, self.dirty_edit = false, false
 end
 
 --- Looks again later: Claude may not draw anything more by itself.
@@ -810,6 +820,8 @@ function Session:flush()
   end
   local crow, ccol = vt:cursor()
   local reg = self:locate(texts, crow, ccol)
+  self:park_field(reg)
+  if self.park then reg = nil end -- still choosing: the field is one more option
   local old = self.region
   if reg then
     if not self.ready and not reg.field then self:started() end
@@ -913,6 +925,11 @@ function Session:flush()
     end
   end
   self:arrive(texts, inserting)
+  if self.unparked and self.region then
+    -- the cursor stood on the option while picking: back to where typing stopped
+    self.unparked = nil
+    if win then rel = nil; self:goto_lkl(win) end
+  end
 
   local typing = inserting and self.dialog and not self.region
   if typing ~= (self.dialog_insert or false) and (typing or inserting) then
@@ -1085,7 +1102,7 @@ function Session:arrive(texts, inserting)
   self.guard = name and inserting and not expected and uv.now() + GUARD_MS or nil
   if where ~= 'prompt' then self:dialog_opened(expected) end
   self.where, self.dialog_title, self.command_at, self.expect_dialog = where, name, nil, nil
-  self.dialog_typed = ''
+  self.dialog_typed, self.search_typing = '', false
 end
 
 --- A dialog came up while in normal mode in Claude's window: answering it needs insert mode.
@@ -1143,6 +1160,47 @@ function Session:guarded()
   return true
 end
 
+--- Notes which free text option has the focus. One that gets it while picking is parked:
+--- insert mode keeps picking on it until `FIELD_MS` pass or a type key comes (`unpark`). Claude's
+--- cursor stays visible while it has the focus, even between frames that show no field.
+function Session:park_field(reg)
+  local key = reg and reg.field and reg.key or reg == nil and self.dialog and self.vt.cursor_visible and self.field_on
+    or nil
+  if key == self.field_on then return end
+  self.field_on, self.park = key, nil
+  if key and self.dialog_insert then
+    local park = { key = key }
+    self.park = park
+    vim.defer_fn(function() if self.park == park and not park.left then self:unpark() end end, FIELD_MS)
+  end
+end
+
+--- Stops choosing on the free text option in focus: insert mode types into it.
+function Session:unpark()
+  self.park, self.unparked = nil, true
+  if not self.destroyed then self:schedule_flush() end
+end
+
+--- Whether insert mode picks options while Claude's text cursor is out: on a free text
+--- option not yet typed into, or in a list whose search has not been asked for.
+function Session:aside()
+  return self.park ~= nil or self.searches and not self.search_typing or false
+end
+
+--- Leaving insert mode while typing into a free text option or a search goes back to
+--- picking, still in insert mode. Only moving off the option and back starts the wait for
+--- typing again.
+function M.choose(buf)
+  local self = M.by_buf[buf]
+  if not (self and self.repick and api.nvim_get_current_buf() == buf and api.nvim_get_mode().mode == 'n') then
+    if self then self.park, self.repick = nil, nil end
+    return
+  end
+  self.repick = nil
+  self:flush()
+  self:enter_insert('i')
+end
+
 --- Characters and cursor steps in a dialog are noticed where nothing may be sent yet
 --- (InsertCharPre), so they wait, in order.
 function Session:type_later(fn)
@@ -1160,12 +1218,38 @@ end
 function Session:dialog_send(bytes, alone)
   self:send_typed() -- a key with a mapping must not overtake them
   if self:guarded() then return end
-  if not self.vt.cursor_visible and not self.searches then
-    -- No text field: Claude would take these two for arrow keys.
-    if bytes == 'j' or bytes == 'k' then return end
-  end
+  bytes = self:pick_key(bytes)
+  if not bytes then return end
   self.dialog_typed = bytes:find('%c') and '' or (self.dialog_typed or '') .. bytes
   self:send(bytes, alone)
+end
+
+--- What a key typed while picking sends: nothing unless it moves, picks or starts typing.
+--- Typing into a search, everything is text; a command's panel without options keeps its
+--- own letter keys.
+function Session:pick_key(bytes)
+  local type_key = #bytes == 1 and TYPE_KEYS:find(bytes, 1, true)
+  if self.search_typing or self.vt.cursor_visible and not self:aside() then return bytes end
+  if bytes == 'j' or bytes == 'k' then return bytes == 'j' and KEY_DOWN or KEY_UP end
+  if self.park and (bytes == '\r' or type_key) then return self:unpark() end
+  if self.searches and type_key then
+    self.search_typing = true
+    return self:flush()
+  end
+  if bytes == '/' and not self:question() then
+    self.search_typing = true -- the key that opens the search, where there is one
+    return bytes
+  end
+  if PICK_KEYS[bytes] or bytes:find('^%d$') or self.own and not self.searches and bytes ~= '\7' then return bytes end
+  -- ctrl and alt chords only outside questions, as `/resume` has its own; never ctrl+g, which
+  -- would edit the text in an editor inside Claude
+  local chord = #bytes == 1 and bytes < ' ' or bytes:find('^\27%a$')
+  if chord and bytes ~= '\7' and not self:question() then return bytes end
+end
+
+--- Whether the dialog is one of Claude's questions to the user.
+function Session:question()
+  return (self.dialog_title or ''):find('^ ?Ask ') ~= nil
 end
 
 function Session:set_dialog_insert(on)
@@ -1191,7 +1275,7 @@ end
 
 function Session:update_cursor_shape()
   if api.nvim_get_current_buf() ~= self.buf then return end
-  hide_cursor(self.dialog_insert and not self.vt.cursor_visible and not self.destroyed or false)
+  hide_cursor(self.dialog_insert and (self:aside() or not self.vt.cursor_visible) and not self.destroyed or false)
 end
 
 --- Moves the cursor back into the prompt box (nearest edge). Insert mode never leaves
@@ -1223,7 +1307,7 @@ end
 --- Puts the cursor where Claude's own cursor is (a dialog's search field). While Claude
 --- hides it, the selected option is the place.
 function Session:goto_claude_cursor(win, rows, crow, ccol)
-  if not self.vt.cursor_visible then
+  if not self.vt.cursor_visible or self:aside() then
     self.expect_cursor = nil
     return self:goto_selection(win)
   end
@@ -1594,12 +1678,24 @@ function Session:attach()
   })
   api.nvim_create_autocmd('InsertLeave', {
     group = self.augroup, buffer = self.buf, callback = function()
+      local field = not self.dialog_insert and self.region and self.region.field and self.region.key
+      local search = self.dialog_insert and self.search_typing
+      self.search_typing = false
       if self.dialog_insert then
         self:set_dialog_insert(false)
         self:update_modifiable()
       end
       self.guard, self.auto_inserted, self.mute, self.step_open = nil, nil, nil, nil
       hide_cursor(false)
+      if field or search then
+        -- back to picking, before any key still waiting (a second <Esc> leaves for good)
+        if field then self.park = { key = field, left = true } end
+        self.repick = true
+        local back = ('<Cmd>lua require("bureauless.session").choose(%d)<CR>'):format(self.buf)
+        api.nvim_feedkeys(vim.keycode(back), 'ni', false)
+      elseif self.park then
+        self:unpark() -- normal mode edits the field
+      end
     end,
   })
   api.nvim_create_autocmd({ 'BufLeave', 'WinLeave' }, {
@@ -1851,8 +1947,9 @@ function Session:debug_report()
     out[#out + 1] = ''
   end
   local state = {}
-  for _, k in ipairs({ 'where', 'dialog', 'dialog_title', 'dialog_insert', 'own', 'guard', 'mute', 'hold', 'stale',
-    'dirty_edit', 'shadow', 'claude_cur', 'lkl', 'submitted', 'extra_rows', 'hist_n', 'exited', 'session_id' }) do
+  for _, k in ipairs({ 'where', 'dialog', 'dialog_title', 'dialog_insert', 'park', 'search_typing', 'own', 'guard',
+    'mute', 'hold', 'stale', 'dirty_edit', 'shadow', 'claude_cur', 'lkl', 'submitted', 'extra_rows', 'hist_n', 'exited',
+    'session_id' }) do
     state[#state + 1] = ('%s = %s'):format(k, vim.inspect(self[k], { newline = ' ', indent = '' }))
   end
   local r = self.region
@@ -2062,7 +2159,18 @@ function Session:keymaps()
   end
 
   if o.interrupt then
-    map({ 'n', 'i' }, o.interrupt, function() self:sync(); self:send('\27', true, true) end)
+    map({ 'n', 'i' }, o.interrupt, function()
+      if api.nvim_get_mode().mode:find('^i') then
+        if self.search_typing then -- typing into a search or a free text option: back to picking
+          self.search_typing = false
+          return self:flush()
+        elseif not self.dialog_insert and self.region and self.region.field then
+          return api.nvim_feedkeys(vim.keycode('<Esc>'), 'ni', false) -- before keys still waiting
+        end
+      end
+      self:sync()
+      self:send('\27', true, true)
+    end)
   end
   if o.esc_interrupts then map('n', '<Esc>', function() self:send('\27', true, true) end) end
   for _, lhs in ipairs(o.passthrough.n or {}) do
