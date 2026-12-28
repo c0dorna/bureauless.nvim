@@ -8,12 +8,14 @@ local M = {}
 local ns = api.nvim_create_namespace('bureauless_focus')
 local MIN_LOG = 3 -- fewer rows than this for the log: one window, as without the split
 
-api.nvim_set_hl(0, 'BureaulessFocus', { default = true, link = 'Special' })
+-- The focused one's mark: the box's borders, or the rule under the log.
+api.nvim_set_hl(0, 'BureaulessFocus', { default = true, fg = '#5fd7ff', ctermfg = 81 })
+api.nvim_set_hl(0, 'BureaulessFocusLog', { default = true, fg = '#ffd75f', ctermfg = 221 })
 
 --- The rows between the two take the buffer's background, not the status line's.
 local function separator_colors()
   local bg = api.nvim_get_hl(0, { name = 'Normal', link = false }).bg
-  local fg = api.nvim_get_hl(0, { name = 'BureaulessFocus', link = false }).fg
+  local fg = api.nvim_get_hl(0, { name = 'BureaulessFocusLog', link = false }).fg
   api.nvim_set_hl(0, 'BureaulessSeparator', { bg = bg })
   api.nvim_set_hl(0, 'BureaulessFocusRule', { fg = fg, bg = bg })
 end
@@ -40,11 +42,17 @@ local function separator(s)
     or '%#BureaulessSeparator# '
 end
 
---- Marks the box's top border when the box has the focus.
+--- Marks the box's borders (the rules above and below the prompt) when the box has the focus.
 local function mark(s)
   api.nvim_buf_clear_namespace(s.buf, ns, 0, -1)
   if s.box_top and api.nvim_get_current_win() == s.box_win then
-    api.nvim_buf_set_extmark(s.buf, ns, s.box_top, 0, { line_hl_group = 'BureaulessFocus', priority = 200 })
+    local lines = api.nvim_buf_get_lines(s.buf, s.box_top, -1, false)
+    for i, l in ipairs(lines) do
+      if l:find('^─') then
+        api.nvim_buf_set_extmark(s.buf, ns, s.box_top + i - 1, 0, { line_hl_group = 'BureaulessFocus', priority = 200 })
+        if i > 1 then break end
+      end
+    end
   end
   separator(s)
 end
@@ -52,8 +60,11 @@ end
 --- Opens the log above the box, when there is room for both.
 local function split(s)
   if not valid(s.box_win) or valid(s.log_win) or api.nvim_win_get_height(s.box_win) < MIN_LOG + 5 then return end
+  s.splitting = true
   s.log_win = api.nvim_open_win(s.buf, false, { split = 'above', win = s.box_win, height = MIN_LOG })
+  s.splitting = nil
   s:setup_window(s.log_win)
+  vim.w[s.log_win].airline_disabled = 1 -- its status line is the rule above the box
   s.box_top = nil
 end
 
@@ -73,7 +84,9 @@ function M.attach(s, win)
       local cur, prev = api.nvim_get_current_win(), vim.fn.win_getid(vim.fn.winnr('#'))
       -- from another window the pair is one window: always the box
       if cur == s.log_win and prev ~= s.box_win and valid(s.box_win) then
-        vim.schedule(function() if valid(s.box_win) then api.nvim_set_current_win(s.box_win) end end)
+        vim.schedule(function()
+          if valid(s.box_win) and api.nvim_get_current_win() == s.log_win then api.nvim_set_current_win(s.box_win) end
+        end)
       end
       mark(s)
     end,
@@ -94,16 +107,60 @@ function M.attach(s, win)
       end)
     end,
   })
+  -- nested: entering the other window is seen by WinEnter handlers (focus marks, status lines)
   api.nvim_create_autocmd('CursorMoved', {
-    group = group, buffer = s.buf, callback = function() M.cross(s) end,
+    group = group, buffer = s.buf, nested = true, callback = function() M.cross(s) end,
   })
+  api.nvim_create_autocmd('WinNew', {
+    group = group, callback = function()
+      if s.splitting then return end
+      vim.schedule(function()
+        for _, w in ipairs(api.nvim_tabpage_list_wins(0)) do
+          if api.nvim_win_get_buf(w) == s.buf and w ~= s.box_win and w ~= s.log_win
+              and api.nvim_win_get_config(w).relative == '' then
+            M.resplit(s, w)
+          end
+        end
+      end)
+    end,
+  })
+end
+
+--- Whether `win` sits in a row (side by side with its neighbours) in the layout.
+local function in_row(win, node, kind)
+  if node[1] == 'leaf' then return node[2] == win and kind == 'row' or nil end
+  for _, child in ipairs(node[2]) do
+    local found = in_row(win, child, node[1])
+    if found ~= nil then return found end
+  end
+end
+
+--- A window split off one of the pair: the split goes around the pair instead, and shows
+--- what `on_split` opens in it rather than the session a second time.
+function M.resplit(s, new)
+  if not (valid(new) and M.active(s)) or s.destroyed then return end
+  local p, lp = api.nvim_win_get_position(new), api.nvim_win_get_position(s.log_win)
+  local vertical = in_row(new, vim.fn.winlayout()) or false
+  local dir = vertical and (p[2] < lp[2] and 'left' or 'right') or (p[1] < lp[1] and 'above' or 'below')
+  local size = vertical and api.nvim_win_get_width(new) or api.nvim_win_get_height(new)
+  local enter = api.nvim_get_current_win() == new
+  pcall(api.nvim_win_close, new, true)
+  M.detach(s) -- the box alone, so the split divides the whole pair
+  local buf = api.nvim_create_buf(true, false)
+  s.splitting = true
+  local win = api.nvim_open_win(buf, enter, { split = dir, win = s.box_win, [vertical and 'width' or 'height'] = size })
+  split(s)
+  s.splitting = nil
+  if s.opts.on_split then api.nvim_win_call(win, function() s.opts.on_split(win) end) end
+  if api.nvim_win_get_buf(win) ~= buf and api.nvim_buf_is_valid(buf) then pcall(api.nvim_buf_delete, buf, {}) end
 end
 
 local function set_top(win, top)
   api.nvim_win_call(win, function() vim.fn.winrestview({ topline = top, skipcol = 0 }) end)
 end
 
---- j, k or any motion past the edge between the two continues in the other window.
+--- j, k or any motion past the edge between the two continues in the other window. A
+--- selection cannot span two windows: in Visual mode the cursor stops at the edge.
 function M.cross(s)
   if not (M.active(s) and s.box_top) then return end
   local cur = api.nvim_get_current_win()
@@ -112,6 +169,11 @@ function M.cross(s)
   if cur == s.log_win and row >= s.box_top then to = s.box_win
   elseif cur == s.box_win and row < s.box_top then to = s.log_win end
   if not to then return end
+  if api.nvim_get_mode().mode:find('^[vV\22]') then
+    local edge = cur == s.log_win and math.max(s.box_top, 1) or s.box_top + 1
+    local line = api.nvim_buf_get_lines(s.buf, edge - 1, edge, false)[1] or ''
+    return api.nvim_win_set_cursor(cur, { edge, math.min(api.nvim_win_get_cursor(cur)[2], math.max(#line - 1, 0)) })
+  end
   local col = api.nvim_win_get_cursor(cur)[2]
   -- the window left keeps its view: its cursor back inside its own part
   api.nvim_win_set_cursor(cur, { cur == s.log_win and math.max(s.box_top, 1) or s.box_top + 1, 0 })

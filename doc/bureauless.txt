@@ -128,8 +128,12 @@ Insert mode ~
 The session shows as two windows on its buffer: the conversation above, the
 prompt box (or a dialog) below, always in view. |CTRL-W_k| and |CTRL-W_j|, and
 `j`, `k` or any motion past the border, move between them; coming from another
-window lands on the prompt. The focused one is marked with `BureaulessFocus`.
-`:q` in either closes both. `split = false` keeps one window.
+window lands on the prompt. The focused one is marked: the prompt box's
+borders with `BureaulessFocus`, or a rule under the conversation with
+`BureaulessFocusLog`. A selection stays in the window it started in. `:q` in
+either closes both. Splitting either one divides the whole session and opens an
+empty buffer in the new window; `on_split`, called as on_split(win) in it, can
+open something else. `split = false` keeps one window.
 
 When a dialog comes up while you are typing, it ignores your keys until you
 pause for a moment. Files that Claude hands to an editor (`/memory`,
@@ -165,6 +169,7 @@ the session back into a buffer.
       close_on_exit = true,  -- close the buffer after /exit
       guard_quit = true,     -- no :qa while Claude works
       on_close = nil,        -- function(win, empty)
+      on_split = nil,        -- function(win)
       env = {},              -- extra environment for Claude
       auto_insert = true,    -- insert mode for dialogs, see above
       terminal_maps = true,  -- true, false or a list of keys

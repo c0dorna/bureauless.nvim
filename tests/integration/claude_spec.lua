@@ -349,6 +349,54 @@ return {
         and h.screen():find('followed', 1, true) ~= nil
     end, 50), 'the log stayed scrolled up')
   end,
+  ['7l5 crossing between the two is a window change, selections stay, splits go around both'] = function(t)
+    setup(t)
+    local box, log = session.box_win, session.log_win
+    local entered = {}
+    local id = api.nvim_create_autocmd('WinEnter', { callback = function() entered[#entered + 1] = api.nvim_get_current_win() end })
+    api.nvim_set_current_win(box)
+    api.nvim_win_set_cursor(box, { session.region.start + 1, 0 })
+    entered = {}
+    feed('2k')
+    t.eq(log, api.nvim_get_current_win())
+    t.eq({ log }, entered, 'WinEnter on crossing')
+    t.eq(1, vim.w[log].airline_disabled)
+    feed('3j')
+    t.eq(box, api.nvim_get_current_win())
+    api.nvim_del_autocmd(id)
+    -- the focused box's borders are marked
+    local ns = api.nvim_get_namespaces()['bureauless_focus']
+    t.eq(2, #api.nvim_buf_get_extmarks(session.buf, ns, 0, -1, {}), 'top and bottom border')
+    -- Visual mode: G in the log, k out of the box stop at the edge
+    feed('<C-w>k\\gvG')
+    t.eq(log, api.nvim_get_current_win())
+    t.eq(math.max(session.box_top, 1), api.nvim_win_get_cursor(log)[1])
+    feed('j')
+    t.eq(log, api.nvim_get_current_win(), 'j in Visual mode left the log')
+    feed('<Esc>')
+    feed('<C-w>j')
+    api.nvim_win_set_cursor(box, { session.region.start + 1, 0 })
+    feed('v3k')
+    t.eq(box, api.nvim_get_current_win(), 'k in Visual mode left the box')
+    feed('<Esc>')
+    -- a split of either one divides the pair as a whole, on another buffer
+    local before = #api.nvim_tabpage_list_wins(0)
+    for _, cmd in ipairs({ 'vsplit', 'split' }) do
+      feed('<C-w>k')
+      vim.cmd(cmd)
+      vim.wait(300)
+      t.eq(before + 1, #api.nvim_tabpage_list_wins(0), cmd)
+      t.eq(0, #vim.tbl_filter(function(w) return w ~= session.box_win and w ~= session.log_win end,
+        vim.fn.win_findbuf(session.buf)), cmd .. ': the session shows twice')
+      local new = api.nvim_get_current_win()
+      t.ok(api.nvim_win_get_buf(new) ~= session.buf, cmd .. ': the new window shows the session'
+        .. vim.inspect({ new, session.box_win, session.log_win, vim.fn.winlayout() }))
+      local lp, bp = api.nvim_win_get_position(session.log_win), api.nvim_win_get_position(session.box_win)
+      t.eq(lp[2], bp[2], cmd .. ': the pair was cut')
+      api.nvim_win_close(new, true)
+      api.nvim_set_current_win(session.box_win)
+    end
+  end,
   ['7m searching earlier prompts'] = function(t)
     setup(t)
     feed('ifind me later<CR><Esc>', 2500)

@@ -21,6 +21,9 @@ M.defaults = {
   --- Called in each window that showed a closed session, as on_close(win, empty). The window
   --- is back on the buffer it had before; `empty` is true when there was none.
   on_close = nil,
+  --- Called in the window split off a session's window, as on_split(win). The split divides
+  --- the whole session (both its windows) and starts on an empty buffer, which this may change.
+  on_split = nil,
   --- Extra environment variables for the Claude process.
   env = {},
   --- Go to insert mode when a dialog opens while in normal mode in Claude's window, and back

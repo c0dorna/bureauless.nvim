@@ -1907,9 +1907,15 @@ function Session:keymaps()
     vim.cmd('normal! ' .. (last and 'G' or 'gg'))
   end
   for lhs, last in pairs({ gg = false, G = true }) do
-    map('n', lhs, function()
+    map({ 'n', 'x' }, lhs, function()
       local r, n = self.region, vim.v.count
-      if panes.active(self) and api.nvim_get_current_win() == self.log_win and n == 0 then return log_end(last) end
+      if panes.active(self) and api.nvim_get_current_win() == self.log_win and n == 0 then
+        -- a selection stays in its window
+        if api.nvim_get_mode().mode ~= 'n' then
+          return api.nvim_win_set_cursor(0, { last and math.max(self.box_top, 1) or 1, 0 })
+        end
+        return log_end(last)
+      end
       if not r then return vim.cmd('normal! ' .. (n > 0 and n or '') .. lhs) end
       local row = r.start + (n > 0 and math.min(n, r.count) or last and r.count or 1)
       local line = api.nvim_buf_get_lines(self.buf, row - 1, row, false)[1] or ''
