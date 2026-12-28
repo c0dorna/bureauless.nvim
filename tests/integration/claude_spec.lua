@@ -771,19 +771,21 @@ return {
       end, 50)
     end
     fake.on('run slowly', { { tool = 'Bash', input = { command = 'sleep 20', description = 'Wait' } } })
-    fake.on('in between', { { text = 'answered early' } })
-    for i, key in ipairs({ '<M-s>', '<C-b>' }) do
+    local early = { 'answered early', 'sent at once' }
+    for i, text in ipairs(early) do fake.on('in between ' .. i, { { text = text } }) end
+    -- <C-CR> starts a new line, except while messages are queued: then it sends them, as in Claude
+    for i, key in ipairs({ '<M-s>', '<C-CR>', '<C-b>' }) do
       feed('irun slowly ' .. i .. '<CR><Esc>')
       t.ok(shows('Running…'), 'the command does not run')
-      if i == 1 then
-        feed('iin between<CR><Esc>')
+      if early[i] then
+        feed('iin between ' .. i .. '<CR><Esc>')
         t.ok(shows('Queued'), 'not queued')
       else
         vim.wait(2500) -- Claude offers this after a moment
       end
       t.eq(true, session:working())
       feed('i' .. key .. '<Esc>')
-      t.ok(shows(i == 1 and 'answered early' or 'background', 8000), key .. ' did nothing')
+      t.ok(shows(early[i] or 'background', 8000), key .. ' did nothing')
       t.ok(vim.wait(8000, function() return not session.vt.title:find('◐', 1, true) end, 50), 'still busy')
       t.eq('', wait_prompt(''))
     end

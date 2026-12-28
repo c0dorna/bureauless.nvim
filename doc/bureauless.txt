@@ -121,7 +121,8 @@ Insert mode ~
   <C-b>                 Move the running command or agent to the background.
   <C-t>                 Show or hide Claude's task list.
   <M-v>                 Paste an image from the clipboard.
-  <M-s>                 Send queued messages and the draft now.
+  <M-s>                 Send queued messages and the draft now. <C-CR> does
+                        the same while messages are queued.
   <M-r>                 Search earlier prompts.
 
 The session shows as two windows on its buffer: the conversation above, the

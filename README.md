@@ -113,7 +113,7 @@ Mappings you made for terminal mode work in insert mode here too, as in a termin
 | insert | `<C-b>` | Move the running command or agent to the background |
 | insert | `<C-t>` | Show or hide Claude's task list |
 | insert | `<M-v>` | Paste an image from the clipboard |
-| insert | `<M-s>` | Send queued messages and the draft now |
+| insert | `<M-s>`, or `<C-CR>` while messages are queued | Send queued messages and the draft now |
 | insert | `<M-r>` | Search earlier prompts |
 
 In a dialog, other keys typed in insert mode go to Claude too: option numbers, `<Space>` to toggle, ctrl and alt chords, `<PageUp>` and `<PageDown>`, the keys named in its last line, the text of a search field such as the one in `/resume`. Where the last line of a dialog says "esc to close", the buffer shows the key that does it here, `<C-c>`. Without a text field the cursor is hidden (needs `termguicolors`), and `j`, `k`, `<C-n>` and `<C-p>` do nothing, since Claude would take them for arrow keys.

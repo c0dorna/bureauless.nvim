@@ -1232,6 +1232,14 @@ function Session:claude_prompt_empty()
   return not cut and text ~= nil and not text:find('%S')
 end
 
+--- Whether messages wait in Claude's queue, for sending once it is done.
+function Session:queued()
+  for r = 0, self.vt.rows - 1 do
+    if self.vt:row(r).text:find('to send now', 1, true) then return true end
+  end
+  return false
+end
+
 --- Whether Claude has drawn `text` (without blanks) in its prompt box. Long text may be
 --- shown as a placeholder.
 function Session:shows(text)
@@ -1984,7 +1992,11 @@ function Session:keymaps()
     end
   end
   for _, lhs in ipairs(o.newline or {}) do
-    imaps[lhs] = { dialog = '\n', prompt = function() fallback('<CR>'); return true end }
+    imaps[lhs] = { dialog = '\n', prompt = function()
+      -- while messages wait in Claude's queue, its ctrl+enter sends them now
+      if lhs == '<C-CR>' and self:queued() then self:press('\24\19') else fallback('<CR>') end
+      return true
+    end }
   end
   self.imap_keys = imaps
   for lhs, h in pairs(imaps) do
