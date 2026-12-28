@@ -181,6 +181,7 @@ require('bureauless').setup({
     },
   },
   redraw_interval = 16,
+  fold_pastes = 100, -- a terminal paste of this many lines becomes Claude's placeholder (false: never)
   type_chunk = 64,
 })
 ```
@@ -209,7 +210,7 @@ Each session buffer has `vim.b.bureauless_job_pid`, the pid of the `claude` proc
 - Neovim's undo is disabled in the buffer. `<C-_>` in insert mode undoes edits of the prompt through Claude.
 - Claude is started with an empty `TMUX` variable, because it stops marking its redraws inside tmux. Set `env = { TMUX = vim.env.TMUX }` to pass it on.
 - Claude wraps long prompt lines itself. When it fills the prompt on its own with one from an earlier session, a wrapped line cannot always be told apart from a real line break, so the buffer may show a space where the prompt has a line break. Editing sends only the difference and leaves the rest as Claude has it.
-- Text put or pasted into the prompt reaches Claude as a paste, so a large one becomes Claude's `[Pasted text #N]` placeholder, as in Claude itself. In the buffer it acts as in Claude: text typed into it goes after it, and deleting part of it deletes the whole paste, which `<C-_>` brings back.
+- Text put or pasted into the prompt is typed into Claude like any edit, so every line of it stays editable. Only a terminal paste of `fold_pastes` lines or more (100) reaches Claude as a paste and becomes its `[Pasted text #N]` placeholder, as in Claude itself. In the buffer the placeholder acts as in Claude: text typed into it goes after it, and deleting part of it deletes the whole paste, which `<C-_>` brings back. Tabs become blanks, since Claude takes none.
 - History lines keep the width they had when they scrolled off.
 
 ## Working on the plugin

@@ -71,6 +71,12 @@ return {
     t.eq(K.backspace, k)
     t.eq(2, input.screen_cursor('x[Pasted text #1]y', nil, 'x[Pasted text #1]'))
   end,
+  ['tabs become blanks up to the next tab stop, the cursor kept on the same character'] = function(t)
+    t.eq({ 'a   b\n    c', 5 }, { input.expand_tabs('a\tb\n\tc', 3, 4) })
+    t.eq({ 'é   x', 5 }, { input.expand_tabs('é\tx', 3, 4) }) -- stops by width, the cursor in bytes
+    t.eq({ 'no tabs', 2 }, { input.expand_tabs('no tabs', 2, 4) })
+    t.eq({ '  x', nil }, { input.expand_tabs('\tx', nil, 2) })
+  end,
   ['mend: an edit inside a placeholder is made as Claude would'] = function(t)
     local P = '[Pasted text #1 +29 lines]'
     local old = 'a ' .. P .. ' b'

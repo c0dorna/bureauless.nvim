@@ -90,6 +90,11 @@ M.defaults = {
   },
   --- Milliseconds between screen refreshes while Claude is drawing.
   redraw_interval = 16,
+  --- A terminal paste (<C-S-v>, a middle click) of at least this many lines goes to Claude as a
+  --- paste, which it folds into a "[Pasted text]" placeholder. Lines inside a placeholder can
+  --- no longer be edited in the buffer. Smaller pastes, and puts from a register (`p`), are
+  --- typed like any edit. `false`: never fold.
+  fold_pastes = 100,
   --- Bytes per write when typing into Claude. Larger single writes are treated by
   --- Claude as a paste and may be collapsed into a "[Pasted text]" placeholder.
   type_chunk = 64,

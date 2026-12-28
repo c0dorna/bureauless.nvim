@@ -233,8 +233,10 @@ mean a real |:terminal|.
   Claude.
 - Claude is started with an empty `TMUX` variable. Set
   `env = { TMUX = vim.env.TMUX }` to pass it on.
-- A large paste becomes Claude's `[Pasted text #N]` placeholder, which acts as
-  one character, as in Claude.
+- A terminal paste of `fold_pastes` lines or more (100) becomes Claude's
+  `[Pasted text #N]` placeholder, which acts as one character, as in Claude.
+  Smaller pastes and puts are typed, and stay editable line by line.
+- Tabs in the prompt become blanks: Claude takes none.
 - History lines keep the width they had when they scrolled off.
 
  vim:tw=78:ts=8:ft=help:norl:

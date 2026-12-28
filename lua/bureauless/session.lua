@@ -132,6 +132,7 @@ function M.open(args, prev)
   local bo = vim.bo[self.buf]
   bo.bufhidden, bo.swapfile, bo.undolevels = 'hide', false, -1
   bo.textwidth, bo.formatoptions, bo.autoindent = 0, '', false -- the prompt holds exactly what was typed
+  bo.expandtab = true -- Claude takes no tabs: `>` and <C-t> indent with blanks
   -- Completion plugins would mix their suggestions into the prompt, and Copilot would
   -- receive the conversation.
   vim.b[self.buf].copilot_enabled = false
@@ -1575,7 +1576,10 @@ function Session:sync()
   local new = table.concat(lines, '\n')
   local rel, col = self:cursor_in_region()
   local at = rel and #table.concat(vim.list_slice(lines, 1, rel), '\n') + (rel > 0 and 1 or 0) + col
-  local fixed, at2 = input.mend(self.shadow, new, at)
+  -- Claude drops a typed tab: blanks take its place in the buffer too, or every position after
+  -- it would be off by the difference and later edits would land elsewhere
+  local spaced, at1 = input.expand_tabs(new, at, vim.bo[self.buf].tabstop)
+  local fixed, at2 = input.mend(self.shadow, spaced, at1)
   if fixed ~= new then
     new, lines = fixed, vim.split(fixed, '\n', { plain = true })
     self.rendering = true
@@ -1638,19 +1642,13 @@ function Session:undo(n, redo)
   self:update_modifiable()
 end
 
---- Whether `text`, put into the prompt at once, came from a paste: one from the terminal
---- (see `vim.paste` below), or a register put with p, P or <C-r>: the text is a register's,
---- give or take the few characters the edit's ends may have shifted by.
+--- Whether `text`, put into the prompt at once, goes to Claude as a paste, which it folds into
+--- a placeholder: only a terminal paste (see `vim.paste` above) of `fold_pastes` lines or more.
+--- Anything else is typed, so that every line of it stays editable in the buffer.
 function Session:was_pasted(text)
-  if self.pasted and uv.now() - self.pasted < PASTE_MS then return true end
-  local function trim(x) return (x:gsub('^\n+', ''):gsub('\n+$', '')) end
-  text = trim(text)
-  for _, reg in ipairs({ '"', '0', '-', vim.v.register }) do
-    local put = trim(vim.fn.getreg(reg))
-    if math.abs(#put - #text) <= 2 and #put > 0 and (text:find(put, 1, true) or put:find(text, 1, true)) then
-      return true
-    end
-  end
+  local min = self.opts.fold_pastes
+  return min and self.pasted and uv.now() - self.pasted < PASTE_MS
+    and select(2, text:gsub('\n', '')) + 1 >= min or false
 end
 
 --- Something moved the cursor while typing into a dialog, such as an auto-pairs plugin

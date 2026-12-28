@@ -402,6 +402,26 @@ local function typed(chars, i, j)
   return table.concat(t)
 end
 
+--- `text` with each tab replaced by blanks up to the next stop of `ts` columns: Claude drops a
+--- typed tab, so the prompt never holds one. `at` (a byte offset, or nil) moves along.
+--- @return string text, integer? at
+function M.expand_tabs(text, at, ts)
+  if not text:find('\t', 1, true) then return text, at end
+  local out, col, pos, moved = {}, 0, 0, 0 -- pos: bytes of `text` read so far
+  for ch in text:gmatch('[%z\1-\127\194-\244][\128-\191]*') do
+    if ch == '\t' then
+      local n = ts - col % ts
+      if at and pos < at then moved = moved + n - 1 end
+      out[#out + 1], col = (' '):rep(n), col + n
+    else
+      out[#out + 1] = ch
+      col = ch == '\n' and 0 or col + vim.fn.strdisplaywidth(ch)
+    end
+    pos = pos + #ch
+  end
+  return table.concat(out), at and at + moved
+end
+
 --- Keystrokes that make Claude's prompt go from `old` (cursor `old_cur`) to `new`
 --- (cursor `new_cur`). Offsets are in characters. Only the changed middle is retyped.
 --- @param pasted? fun(text: string): boolean? whether the text put in was pasted

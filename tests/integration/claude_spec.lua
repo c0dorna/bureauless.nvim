@@ -529,7 +529,7 @@ return {
     t.ok(vim.wait(3000, function() return session.region ~= nil end, 50), 'still open')
     t.eq('', wait_prompt(''))
   end,
-  ['7o2 many lines typed or block-edited stay text, a put of them is a paste'] = function(t)
+  ['7o2 many lines typed, block-edited, put or pasted stay text'] = function(t)
     setup(t)
     vim.fn.setreg('"', 'two') -- a register holding part of the text does not make it a paste
     feed('ione<C-j>two<C-j>three<C-j>four<C-j>five<Esc>')
@@ -540,8 +540,31 @@ return {
     vim.fn.setreg('"', { 'a1', 'a2', 'a3', 'a4', 'a5' }, 'l')
     api.nvim_win_set_cursor(0, { session.region.start + 5, 0 })
     feed('p')
-    t.ok(vim.wait(5000, function() return (claude_prompt() or ''):find('[Pasted text', 1, true) ~= nil end, 50), claude_prompt())
-    for _ = 1, 7 do feed('dd') end
+    local put = 'xone\nxtwo\nxthree\nxfour\nxfive\na1\na2\na3\na4\na5'
+    t.eq(put, wait_prompt(put)) -- a put is an edit like any other, never folded
+    for _ = 1, 10 do feed('dd', 50) end
+    feed('cc<Esc>')
+    t.eq('', wait_prompt(''))
+    -- a paste smaller than `fold_pastes` is typed, so its lines can be edited at once (indented)
+    local lines = {}
+    for i = 1, 12 do lines[i] = ('- pasted bullet %02d'):format(i) end
+    _G.BUREAULESS_PASTE = table.concat(lines, '\n')
+    feed('i- master<Esc>', 800)
+    feed('o<Cmd>lua vim.api.nvim_paste(_G.BUREAULESS_PASTE, true, -1)<CR><Esc>', 30)
+    feed('ggjVG>', 30)
+    feed('Gotail<Esc>', 30)
+    local pad = (' '):rep(vim.fn.shiftwidth())
+    local want = '- master\n' .. pad .. table.concat(lines, '\n' .. pad) .. '\ntail'
+    t.eq(want, table.concat(session:region_lines(), '\n')) -- blanks: Claude takes no tabs
+    t.eq(want, wait_prompt(want))
+    -- a tab that still gets in (typed literally) becomes blanks too, so the lines after it
+    -- keep their places in Claude
+    feed('ggA<C-v><Tab>x<Esc>', 300)
+    t.eq('- master' .. (' '):rep(8 - 8 % 8) .. 'x', session:region_lines()[1])
+    for _ = 1, 20 do
+      if session.region.count <= 1 then break end
+      feed('dd', 150)
+    end
     feed('cc<Esc>')
     t.eq('', wait_prompt(''))
     -- a paste where it cannot land (the read-only conversation) leaves nothing behind that
@@ -556,21 +579,21 @@ return {
     feed('cc<Esc>')
     t.eq('', wait_prompt(''))
   end,
-  ['7o a large paste is folded as in Claude and sent whole'] = function(t)
+  ['7o a paste of `fold_pastes` lines or more is folded as in Claude and sent whole'] = function(t)
     setup(t)
     local lines = {}
-    for i = 1, 30 do lines[i] = ('pasted line %02d'):format(i) end
+    for i = 1, 120 do lines[i] = ('pasted line %03d'):format(i) end
     _G.BUREAULESS_PASTE = table.concat(lines, '\n')
     fake.on('before \n\n<pasted_content', { { text = 'the paste arrived' } })
     feed('ibefore <Esc>', 800)
     feed('A<Cmd>lua vim.api.nvim_paste(_G.BUREAULESS_PASTE, true, -1)<CR><Esc>', 800)
     feed('A after<Esc>')
-    local folded = 'before [Pasted text #1 +29 lines] after'
+    local folded = 'before [Pasted text #1 +119 lines] after'
     t.eq(folded, wait_prompt(folded))
     t.ok(vim.wait(3000, function() return table.concat(session:region_lines(), '\n') == folded end, 50),
       table.concat(session:region_lines(), '\n'))
     feed('0f[a<Right>!<Esc>') -- one step crosses the whole placeholder
-    t.eq('before [Pasted text #1 +29 lines]! after', wait_prompt('before [Pasted text #1 +29 lines]! after'))
+    t.eq('before [Pasted text #1 +119 lines]! after', wait_prompt('before [Pasted text #1 +119 lines]! after'))
     feed('A<CR><Esc>')
     t.ok(vim.wait(8000, function()
       for r = 0, session.vt.rows - 1 do
