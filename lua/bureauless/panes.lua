@@ -213,7 +213,8 @@ function M.attach(s, win)
       if s.splitting then return end
       vim.schedule(function()
         for _, w in ipairs(api.nvim_tabpage_list_wins(0)) do
-          if api.nvim_win_get_buf(w) == s.buf and w ~= s.box_win and w ~= s.log_win
+          -- a split moved before this one closes windows on the way
+          if valid(w) and api.nvim_win_get_buf(w) == s.buf and w ~= s.box_win and w ~= s.log_win
               and api.nvim_win_get_config(w).relative == '' then
             M.resplit(s, w)
           end
@@ -233,22 +234,31 @@ local function in_row(win, node, kind)
 end
 
 --- A window split off one of the pair: the split goes around the pair instead, and shows
---- what `on_split` opens in it rather than the session a second time.
+--- what `on_split` opens in it rather than the session a second time. The new window is the
+--- side the cursor is on after the split.
 function M.resplit(s, new)
   if not (valid(new) and M.active(s)) or s.destroyed then return end
   local p, lp = api.nvim_win_get_position(new), api.nvim_win_get_position(s.log_win)
   local vertical = in_row(new, vim.fn.winlayout()) or false
   local dir = vertical and (p[2] < lp[2] and 'left' or 'right') or (p[1] < lp[1] and 'above' or 'below')
   local size = vertical and api.nvim_win_get_width(new) or api.nvim_win_get_height(new)
-  local enter = api.nvim_get_current_win() == new
+  local cur = api.nvim_get_current_win()
+  local enter = cur == new
+  -- the cursor already went back to the session's side (as `:vs<CR><C-w>w` does): the new window
+  -- is taken to be that side, and the session the other one
+  if cur == s.box_win or cur == s.log_win then
+    dir, enter = ({ left = 'right', right = 'left', above = 'below', below = 'above' })[dir], true
+  end
   pcall(api.nvim_win_close, new, true)
   M.detach(s) -- the box alone, so the split divides the whole pair
   local buf = api.nvim_create_buf(true, false)
   s.splitting = true
-  local win = api.nvim_open_win(buf, enter, { split = dir, win = s.box_win, [vertical and 'width' or 'height'] = size })
+  local win = api.nvim_open_win(buf, true, { split = dir, win = s.box_win, [vertical and 'width' or 'height'] = size })
   split(s)
   s.splitting = nil
-  if s.opts.on_split then api.nvim_win_call(win, function() s.opts.on_split(win) end) end
+  -- on_split runs with the new window current, as commands like :edit act on that one
+  if s.opts.on_split then s.opts.on_split(win) end
+  if not enter and valid(s.box_win) then api.nvim_set_current_win(s.box_win) end
   if api.nvim_win_get_buf(win) ~= buf and api.nvim_buf_is_valid(buf) then pcall(api.nvim_buf_delete, buf, {}) end
 end
 

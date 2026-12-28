@@ -447,6 +447,13 @@ return {
     end
     -- a split of either one divides the pair as a whole, on another buffer
     local before = #api.nvim_tabpage_list_wins(0)
+    local called
+    session.opts.on_split = function(win)
+      called = { win, api.nvim_get_current_win() }
+      vim.cmd.enew()
+      vim.bo.buftype = 'nofile'
+    end
+    vim.o.splitright = true
     for _, cmd in ipairs({ 'vsplit', 'split' }) do
       feed('<C-w>k')
       vim.cmd(cmd)
@@ -455,6 +462,10 @@ return {
       t.eq(0, #vim.tbl_filter(function(w) return w ~= session.box_win and w ~= session.log_win end,
         vim.fn.win_findbuf(session.buf)), cmd .. ': the session shows twice')
       local new = api.nvim_get_current_win()
+      t.eq(called[1], called[2], cmd .. ': on_split ran in another window than the new one')
+      t.eq(new, called[1], cmd .. ': the focus is not on the new window')
+      t.ok(vim.fn.getwininfo(new)[1].wincol > vim.fn.getwininfo(session.log_win)[1].wincol or cmd == 'split',
+        cmd .. ': splitright, the new window is not on the right')
       t.ok(api.nvim_win_get_buf(new) ~= session.buf, cmd .. ': the new window shows the session'
         .. vim.inspect({ new, session.box_win, session.log_win, vim.fn.winlayout() }))
       local lp, bp = api.nvim_win_get_position(session.log_win), api.nvim_win_get_position(session.box_win)
@@ -462,6 +473,18 @@ return {
       api.nvim_win_close(new, true)
       api.nvim_set_current_win(session.box_win)
     end
+    -- the cursor back on the session's side right after (`:vs<CR><C-w>w`): that side is the new one
+    feed('<C-w>j')
+    vim.cmd('vsplit')
+    vim.cmd('wincmd w')
+    vim.wait(300)
+    local new = api.nvim_get_current_win()
+    t.ok(api.nvim_win_get_buf(new) ~= session.buf, 'the session took the side the cursor went to')
+    t.ok(vim.fn.getwininfo(new)[1].wincol < vim.fn.getwininfo(session.box_win)[1].wincol,
+      'the new window is not on the left, where the cursor went')
+    api.nvim_win_close(new, true)
+    api.nvim_set_current_win(session.box_win)
+    vim.o.splitright, session.opts.on_split = false, nil
   end,
   ['7m searching earlier prompts'] = function(t)
     setup(t)
