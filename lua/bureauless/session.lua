@@ -1361,8 +1361,10 @@ function Session:fresh()
     and self.shadow == '' and not self.dirty_edit
 end
 
---- Submits `text` as a prompt, as if typed into the prompt box.
+--- Submits `text` as a prompt, as if typed into the prompt box. Control characters become
+--- blanks: they would reach Claude as keys (Esc, Enter, arrows), not as text.
 function Session:say(text)
+  text = text:gsub('%c', ' ')
   if text:find('^/') then self.command_at = uv.now() else self.prompted = true end
   self.follow = true
   self:send(text)

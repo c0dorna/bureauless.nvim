@@ -228,6 +228,15 @@ return {
     e.keys('i/model<CR>', 200)
     t.eq(false, e.lua('return S.prompted or false'), 'a command is not a prompt')
   end),
+  ['a prompt from the command line reaches Claude as text, never as keys'] = with(function(t, e)
+    t.eq({ 'x [Ay  z', '\r' }, e.lua([[
+      local got, send = {}, S.send
+      S.send = function(_, bytes) got[#got + 1] = bytes end
+      S:say('x\27[Ay\r\tz')
+      S.send = send
+      return got
+    ]]))
+  end),
   ['a typed prompt ends that'] = with(function(t, e)
     e.keys('ihi<CR>', 200)
     t.eq(true, e.lua('return S.prompted'))
