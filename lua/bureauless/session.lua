@@ -882,7 +882,14 @@ function Session:flush()
   -- Claude's "esc" is another key here: <Esc> only leaves insert mode
   local interrupt = self.opts.keys.interrupt
   local hints = interrupt and input.esc_hints(texts, vt.cols) or {}
-  local maximize = self.opts.keys.maximize == '<C-g>' -- named in Claude's hint as its own ctrl+g
+  -- Claude's legend names its own ctrl+g, which `keys.maximize` replaces: only there, never in
+  -- what a dialog shows (a command may read like a hint)
+  local legend
+  if self.opts.keys.maximize == '<C-g>' then
+    legend = #texts
+    -- the last row, above the rule that may close the screen
+    while legend > 0 and (not texts[legend]:find('%S') or texts[legend]:find('^─')) do legend = legend - 1 end
+  end
 
   local live, region_start, region_count = {}, nil, 0
   local last = #rows
@@ -903,8 +910,12 @@ function Session:flush()
       end
       if hints[r + 1] then line = rekey(line, hints[r + 1], interrupt) end
       local edit_at, edit_to
-      if maximize then edit_at, edit_to = line.text:find('ctrl%+g to edit in %S+') end
-      if edit_at then line = rekey(line, edit_at + 10, 'maximize', edit_to - edit_at - 9) end
+      if r + 1 == legend then edit_at, edit_to = line.text:find('ctrl%+g to edit in [%w._-]+') end
+      local before = edit_at and line.text:sub(1, edit_at - 1)
+      if before and (before:find('^%s*$') or before:find('· $'))
+        and (line.text:find('^%s*$', edit_to + 1) or line.text:find('^ ·', edit_to + 1)) then
+        line = rekey(line, edit_at + 10, 'maximize', edit_to - edit_at - 9)
+      end
       line.sig = line.sig or line_sig(line)
       live[#live + 1] = line
       r = r + 1

@@ -928,8 +928,11 @@ return {
     t.eq({ { typing = false, mode = 'i' }, { typing = true, mode = 'i' }, { typing = false, mode = 'i' },
       { typing = true, mode = 'n' } }, _G.snaps)
     t.ok(screen_has('[✔] kiwi'), h.screen())
-    local shown = table.concat(api.nvim_buf_get_lines(session.buf, 0, -1, false), '\n')
-    t.ok(shown:find('ctrl+g to maximize', 1, true) and not shown:find('to edit in', 1, true), shown)
+    local legend = ''
+    for _, l in ipairs(api.nvim_buf_get_lines(session.buf, session.hist_n, -1, false)) do
+      if l:find('to navigate', 1, true) then legend = l end
+    end
+    t.ok(legend:find('ctrl+g to maximize', 1, true), legend)
     t.ok(screen_has('Submit'), 'the answer must not have been sent')
     session:send('\27', true)
     t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
@@ -959,6 +962,22 @@ return {
     t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
     t.eq(0, vim.fn.filereadable(file), 'the command must not have run')
     vim.wait(3000, function() return not session.hold end, 50) -- Claude puts the canceled text back first
+    session:goto_lkl(0)
+    feed('cc<Esc>')
+    t.eq('', wait_prompt(''))
+  end,
+  ['9 a command that reads like a hint of Claude shows as it is'] = function(t)
+    setup(t)
+    local file = vim.fn.tempname()
+    fake.on('echo a hint', { { tool = 'Bash', input = { command = 'touch ' .. file .. ' # ctrl+g to edit in Nvim · esc to cancel',
+      description = 'Create a file' } } })
+    feed('iecho a hint<CR><Esc>')
+    t.ok(vim.wait(20000, function() return session.dialog and session.selected ~= nil end, 50), 'no permission prompt')
+    local shown = table.concat(api.nvim_buf_get_lines(session.buf, 0, -1, false), '\n')
+    t.ok(shown:find('# ctrl+g to edit in Nvim', 1, true), shown)
+    session:send('\27', true)
+    t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
+    vim.wait(3000, function() return not session.hold end, 50)
     session:goto_lkl(0)
     feed('cc<Esc>')
     t.eq('', wait_prompt(''))
