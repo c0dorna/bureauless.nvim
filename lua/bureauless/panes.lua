@@ -159,6 +159,21 @@ local function set_top(win, top)
   api.nvim_win_call(win, function() vim.fn.winrestview({ topline = top, skipcol = 0 }) end)
 end
 
+--- Runs a scrolling command (`keys`, e.g. <PageDown>) in the focused one of the pair, leaving
+--- the cursor in that one: a page up or down does not carry on into the other.
+function M.scroll(s, keys)
+  local cur = api.nvim_get_current_win()
+  vim.cmd('normal! ' .. (vim.v.count > 0 and vim.v.count or '') .. api.nvim_replace_termcodes(keys, true, false, true))
+  if not (M.active(s) and s.box_top) or api.nvim_get_current_win() ~= cur then return end
+  local row = api.nvim_win_get_cursor(cur)[1]
+  if cur == s.log_win and row > s.box_top then
+    api.nvim_win_set_cursor(cur, { math.max(s.box_top, 1), 0 })
+  elseif cur == s.box_win and row <= s.box_top then
+    api.nvim_win_set_cursor(cur, { s.box_top + 1, 0 })
+  end
+  M.pin(s)
+end
+
 --- j, k or any motion past the edge between the two continues in the other window. A
 --- selection cannot span two windows: in Visual mode the cursor stops at the edge.
 function M.cross(s)

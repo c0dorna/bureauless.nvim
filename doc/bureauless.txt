@@ -130,8 +130,9 @@ prompt box (or a dialog) below, always in view. |CTRL-W_k| and |CTRL-W_j|, and
 `j`, `k` or any motion past the border, move between them; coming from another
 window lands on the prompt. The focused one is marked: the prompt box's
 borders with `BureaulessFocus`, or a rule under the conversation with
-`BureaulessFocusLog`. A selection stays in the window it started in. `:q` in
-either closes both. Splitting either one divides the whole session and opens an
+`BureaulessFocusLog`. A selection stays in the window it started in, and
+page keys (<PageUp>, <PageDown>, CTRL-F, CTRL-B, CTRL-D, CTRL-U) scroll the
+window they are typed in without leaving it. `:q` in either closes both. Splitting either one divides the whole session and opens an
 empty buffer in the new window; `on_split`, called as on_split(win) in it, can
 open something else. `split = false` keeps one window.
 

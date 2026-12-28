@@ -1972,6 +1972,9 @@ function Session:keymaps()
   end
   if o.conversation_top then map('n', o.conversation_top, function() log_end(false) end) end
   if o.conversation_bottom then map('n', o.conversation_bottom, function() log_end(true) end) end
+  for _, lhs in ipairs({ '<PageUp>', '<PageDown>', '<C-f>', '<C-b>', '<C-d>', '<C-u>' }) do
+    map({ 'n', 'x' }, lhs, function() panes.scroll(self, lhs) end)
+  end
   map('n', 'u', function() self:undo(vim.v.count1) end)
   map('n', '<C-r>', function() self:undo(vim.v.count1, true) end)
   map('n', 'gi', function() self:enter_insert('i') end)

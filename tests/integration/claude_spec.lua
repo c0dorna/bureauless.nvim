@@ -407,6 +407,21 @@ return {
     feed('v3k')
     t.eq(box, api.nvim_get_current_win(), 'k in Visual mode left the box')
     feed('<Esc>')
+    -- page keys scroll the window they are typed in, and leave the cursor there
+    feed('\\g')
+    for _, k in ipairs({ '<PageDown>', '<PageDown>', '<PageDown>', '<C-d>', '<C-f>', '5<PageDown>' }) do
+      feed(k)
+      t.eq(log, api.nvim_get_current_win(), k .. ' in the log went to the box')
+      t.ok(api.nvim_win_get_cursor(log)[1] <= math.max(session.box_top, 1), k .. ': the cursor is past the log')
+    end
+    feed('v<PageDown>')
+    t.eq(log, api.nvim_get_current_win(), 'Visual <PageDown> went to the box')
+    feed('<Esc><C-w>j')
+    for _, k in ipairs({ '<PageUp>', '<C-u>', '<C-b>', '3<PageUp>' }) do
+      feed(k)
+      t.eq(box, api.nvim_get_current_win(), k .. ' in the box went to the log')
+      t.ok(api.nvim_win_get_cursor(box)[1] > session.box_top, k .. ': the cursor is above the box')
+    end
     -- a split of either one divides the pair as a whole, on another buffer
     local before = #api.nvim_tabpage_list_wins(0)
     for _, cmd in ipairs({ 'vsplit', 'split' }) do
