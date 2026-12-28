@@ -72,7 +72,7 @@ vim.pack.add({ 'https://github.com/c0dorna/bureauless.nvim' })
 
 ## Usage
 
-`:BL` (or `:Bureauless`, the same command) starts Claude Code in the current window. Its own commands start with a `/`: `:BL /resume` (or `/r`) and `:BL /continue` start it with `--resume` or `--continue`, and `:BL /close` (or `/exit`) ends it (see [Closing](#closing)). `:BL /resume` also takes a conversation by its place in Claude's list, `0` being the newest, or by its title, which `<Tab>` completes in the order of that list.
+`:BL` (or `:Bureauless`, the same command) starts Claude Code in the current window. Its own commands start with a `/`: `:BL /resume` (or `/r`) and `:BL /continue` start it with `--resume` or `--continue`, and `:BL /close` (or `/exit`) ends it (see [Closing](#closing)). `:BL /resume` also takes a conversation by its place in Claude's list, `0` being the newest, by its title, or by its id. As soon as `:BL /resume ` (or `/r`, or `--resume`) is typed, Neovim's completion menu lists the ids, newest first, with each conversation's name beside it in the color `/color` gave it (`BureaulessColorRed`, `BureaulessColorGreen`, ...) and the selected one marked; `<Tab>` picks, and typing the start of an id or a part of a name narrows the list (Neovim 0.12 and later).
 
 Anything else is a prompt: `:BL fix the tests` sends it to the session shown in the tab while that session has had only commands so far, and otherwise starts a new session with it. Any other `/word` is one of Claude's commands, sent the same way (`:BL /init`); one that Claude does not know is an error. Leading `-` words are `claude` flags and start a new session, with a prompt after `--`: `:BL --model haiku -- fix the tests`.
 

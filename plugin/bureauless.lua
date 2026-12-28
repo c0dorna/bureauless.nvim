@@ -77,6 +77,18 @@ local function complete(lead, line)
   return {}
 end
 
+-- `/resume` names the conversations beside the menu of ids (functions from Neovim 0.12)
+if vim.fn.exists('*wildtrigger') == 1 and vim.fn.exists('*cmdcomplete_info') == 1 then
+  local group = vim.api.nvim_create_augroup('bureauless.cmdline', { clear = true })
+  local function ours() return vim.fn.getcmdline():find('^%s*B[Lu]') ~= nil end
+  vim.api.nvim_create_autocmd('CmdlineChanged', { group = group, pattern = ':', callback = function()
+    if ours() then require('bureauless.cmdline').on_changed() end
+  end })
+  vim.api.nvim_create_autocmd('CmdlineLeave', { group = group, pattern = ':', callback = function()
+    if package.loaded['bureauless.cmdline'] then require('bureauless.cmdline').on_leave() end
+  end })
+end
+
 for _, name in ipairs({ 'BL', 'Bureauless' }) do
   vim.api.nvim_create_user_command(name, run, {
     nargs = '*', complete = complete,

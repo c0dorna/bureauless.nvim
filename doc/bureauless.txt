@@ -56,8 +56,12 @@ no text prompt yet, and otherwise for a new session in the current window.
 :BL /resume [n|title]   Start with `--resume`, to pick a conversation. With
 :BL /r [n|title]        a number, the conversation at that place in Claude's
                         list (0 is the newest); with a title, the newest
-                        conversation of that title. <Tab> completes titles
-                        in the order of the list.
+                        conversation of that title; or an id. Once the
+                        command is typed (also `--resume`), the completion
+                        menu lists the ids, newest first, with each name
+                        beside it in its `/color` (`BureaulessColorRed`,
+                        ...) and the selected one marked. <Tab> picks; the
+                        start of an id or a part of a name narrows it.
 
 :BL /continue [flags]   Start with `--continue`, the last conversation.
 

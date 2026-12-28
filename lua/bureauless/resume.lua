@@ -34,6 +34,7 @@ end
 
 --- How the picker names a conversation: the name given to it, else the last title Claude gave it,
 --- else its first prompt. Nil for one the picker leaves out: no prompt, and no message under a name.
+--- Also the color `/color` gave it last, if any.
 local function title(path, size)
   local fd = io.open(path, 'rb')
   if not fd then return nil end
@@ -41,14 +42,15 @@ local function title(path, size)
   fd:seek('set', math.max(0, size - TAIL))
   local tail = fd:read('*a') or ''
   fd:close()
-  local prompt, name, ai = first_prompt(head), nil, nil
+  local prompt, name, ai, color = first_prompt(head), nil, nil, nil
   for rec in records(tail, 'Title"') do name, ai = rec.customTitle or name, rec.aiTitle or ai end
+  for rec in records(tail, '"agentColor"') do color = type(rec.agentColor) == 'string' and rec.agentColor or color end
   if prompt or size > HEAD or name and head:find('"uuid"', 1, true) then
-    return name or ai or prompt or vim.fs.basename(path):sub(1, -7)
+    return name or ai or prompt or vim.fs.basename(path):sub(1, -7), color
   end
 end
 
---- @return { id: string, title: string }[]
+--- @return { id: string, title: string, color: string? }[]
 function M.list()
   local d, out = dir(), {}
   for file, kind in vim.fs.dir(d) do
@@ -58,28 +60,49 @@ function M.list()
   end
   table.sort(out, function(a, b) return a.at.sec > b.at.sec or a.at.sec == b.at.sec and a.at.nsec > b.at.nsec end)
   return vim.iter(out):map(function(s)
-    local t = title(s.path, s.size)
-    return t and { id = s.id, title = t } or nil
+    local t, color = title(s.path, s.size)
+    return t and { id = s.id, title = t, color = color } or nil
   end):totable()
 end
 
---- The session id for a position (0 is the newest) or a title; anything else as given.
+local ID = '%x+%-%x+%-%x+%-%x+%-%x+'
+
+--- The session id for a position (0 is the newest), a title, or text with an id in it; anything
+--- else as given.
 function M.resolve(arg)
+  local id = arg:match('%f[%x]' .. ID .. '%f[^%x%-]')
+  if id then return id end
   local list, n = M.list(), tonumber(arg:match('^%d+$'))
   if n then return list[n + 1] and list[n + 1].id or arg end
   for _, s in ipairs(list) do if s.title == arg then return s.id end end
   return arg
 end
 
---- Completion of `:BL /resume <title>`: titles that start with what follows the command, each
---- from the word being typed on.
-function M.complete(lead, line)
-  local typed = line:match('^%s*%S+%s+%S+%s+(.*)$') or ''
-  local out = {}
+--- What follows `/resume` or `/r` (first after the command name), or `--resume`, on a command
+--- line; nil elsewhere.
+function M.arg(line)
+  local rest = line:match('^%s*%S+%s+(.*)$')
+  return rest and (rest:match('^/resume%s+(.*)$') or rest:match('^/r%s+(.*)$') or rest:match('%-%-resume%s+(%S*)$'))
+end
+
+--- Conversations whose id starts with `typed`, or whose name has it (case ignored), newest first.
+--- At most `max`.
+function M.matches(typed, max)
+  local want, out = typed:lower(), {}
   for _, s in ipairs(M.list()) do
-    if vim.startswith(s.title, typed) then out[#out + 1] = s.title:sub(#typed - #lead + 1) end
+    if max and #out >= max then break end
+    if typed == '' or vim.startswith(s.id, typed) or s.title:lower():find(want, 1, true) then out[#out + 1] = s end
   end
   return out
+end
+
+--- Completion of `:BL /resume`: the ids of the conversations that match what follows it. The
+--- command line's menu shows them, and `bureauless.cmdline` their names beside it.
+function M.complete(_, line)
+  local arg = M.arg(line)
+  if not arg then return {} end
+  local ok, cmdline = pcall(require, 'bureauless.cmdline')
+  return vim.tbl_map(function(s) return s.id end, M.matches(vim.trim(arg), ok and cmdline.room() or nil))
 end
 
 return M

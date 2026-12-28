@@ -1,0 +1,84 @@
+-- `:BL /resume` on the command line. Neovim's completion menu lists the conversations' ids; a
+-- window beside it names each one, in the color `/color` gave it, and marks the one selected or
+-- typed. The menu opens by itself as soon as the command is typed.
+local M = {}
+local api = vim.api
+local resume = require('bureauless.resume')
+
+local ns = api.nvim_create_namespace('bureauless.cmdline')
+-- `/color` names, close to how Claude draws them
+local COLORS = { red = '#e06c75', orange = '#e5a050', yellow = '#e5c07b', green = '#98c379', cyan = '#56b6c2',
+  blue = '#61afef', purple = '#c678dd', pink = '#f0a0c8' }
+
+local list, buf, win -- the conversations are read once per command line
+
+local function group(color) return 'BureaulessColor' .. color:gsub('^%l', string.upper) end
+
+--- How many ids the menu shows without scrolling: the names beside it go row by row.
+function M.room()
+  local rows = vim.o.lines - vim.o.cmdheight - 1
+  return math.max(1, vim.o.pumheight > 0 and math.min(vim.o.pumheight, rows) or rows)
+end
+
+local function close()
+  if win and api.nvim_win_is_valid(win) then api.nvim_win_close(win, true) end
+  win = nil
+end
+
+--- Shows the names beside the menu, or takes them away when it is gone.
+function M.update()
+  local arg = resume.arg(vim.fn.getcmdline())
+  local pos = vim.fn.pum_getpos()
+  if not arg or vim.tbl_isempty(pos) then return close() end
+  local info = vim.fn.cmdcomplete_info()
+  list = list or resume.list()
+  local by_id = {}
+  for _, s in ipairs(list) do by_id[s.id] = s end
+  local lines, width = {}, 1
+  for i, id in ipairs(info.matches or {}) do
+    lines[i] = ' ' .. (by_id[id] or { title = '' }).title .. ' '
+    width = math.max(width, vim.fn.strdisplaywidth(lines[i]))
+  end
+  if #lines == 0 then return close() end
+  if not (buf and api.nvim_buf_is_valid(buf)) then buf = api.nvim_create_buf(false, true) end
+  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  local typed = vim.trim(arg)
+  for i, id in ipairs(info.matches) do
+    local s = by_id[id] or {}
+    local current = info.selected == i - 1 or info.selected < 0 and (id == typed or s.title == typed)
+    api.nvim_buf_set_extmark(buf, ns, i - 1, 0,
+      { end_row = i, hl_eol = true, hl_group = current and 'PmenuSel' or 'Pmenu' })
+    if s.color and COLORS[s.color] then
+      api.nvim_set_hl(0, group(s.color), { fg = COLORS[s.color], default = true })
+      api.nvim_buf_set_extmark(buf, ns, i - 1, 1,
+        { end_col = #lines[i] - 1, priority = 200, hl_group = group(s.color) })
+    end
+  end
+  local col = pos.col + pos.width + (pos.scrollbar and 1 or 0)
+  local cfg = { relative = 'editor', row = pos.row, col = col, height = math.min(#lines, pos.height),
+    width = math.min(width, math.max(1, vim.o.columns - col)), style = 'minimal', focusable = false, zindex = 300 }
+  if win and api.nvim_win_is_valid(win) then
+    api.nvim_win_set_config(win, cfg)
+  else
+    win = api.nvim_open_win(buf, false, vim.tbl_extend('force', cfg, { noautocmd = true }))
+    vim.wo[win].winhighlight = 'Normal:Pmenu'
+  end
+  vim.cmd.redraw()
+end
+
+function M.on_changed()
+  local arg = resume.arg(vim.fn.getcmdline())
+  if not arg then return close() end
+  -- The menu opens by itself once the command is typed. Not while a filter is typed after it:
+  -- with 'wildmode' "longest" the only match would take the place of the typed word.
+  if arg == '' and vim.fn.wildmenumode() == 0 then vim.fn.wildtrigger() end
+  vim.schedule(M.update)
+end
+
+function M.on_leave()
+  close()
+  list = nil
+end
+
+return M

@@ -14,7 +14,8 @@ local function setup()
   local dir = vim.fs.joinpath(root, 'projects', (vim.fn.getcwd():gsub('[^%w]', '-')))
   vim.fn.mkdir(dir, 'p')
   local lines = {
-    { user('first'), { type = 'ai-title', aiTitle = 'old guess' }, { type = 'ai-title', aiTitle = 'Fix the "parser"' } },
+    { user('first'), { type = 'ai-title', aiTitle = 'old guess' }, { type = 'ai-title', aiTitle = 'Fix the "parser"' },
+      { type = 'agent-color', agentColor = 'red' }, { type = 'agent-color', agentColor = 'green' } },
     { user('x'), { type = 'ai-title', aiTitle = 'ignored' }, { type = 'custom-title', customTitle = 'named one' } },
     { user('a caveat', true), user({ { type = 'text', text = '<command-name>/clear</command-name>\n  <command-args>' } }) },
     { { type = 'attachment', uuid = 'u1' }, { type = 'custom-title', customTitle = 'named, no prompt' } },
@@ -41,11 +42,21 @@ return {
       { resume.resolve('0'), resume.resolve('1'), resume.resolve('named one'), resume.resolve('some words'),
         resume.resolve('9') })
   end,
-  ['titles complete in list order, from the word being typed'] = function(t)
+  ['the color /color gave a conversation is the last one'] = function(t)
     setup()
-    t.eq({ 'Fix the "parser"', 'named one', '/clear', 'named, no prompt' }, resume.complete('', 'BL /resume '))
-    t.eq({ 'the "parser"' }, resume.complete('the', 'BL /r Fix the'))
-    t.eq({}, resume.complete('x', 'BL /resume x'))
+    t.eq({ 'green', vim.NIL }, vim.tbl_map(function(s) return s.color or vim.NIL end, { unpack(resume.list(), 1, 2) }))
+  end,
+  ['ids complete in list order, by their start or by a part of the name'] = function(t)
+    setup()
+    t.eq({ ID[1], ID[2], ID[3], ID[4] }, resume.complete('', 'BL /resume '))
+    t.eq({ ID[1] }, resume.complete('PARSER', 'BL /r PARSER'))
+    t.eq({ ID[2], ID[4] }, resume.complete('named', 'Bureauless /resume named'))
+    t.eq({ ID[2] }, resume.complete('bbbb', 'BL --model haiku --resume bbbb'))
+    t.eq({}, resume.complete('zzz', 'BL /resume zzz'))
+  end,
+  ['an id anywhere in what follows /resume is the one'] = function(t)
+    setup()
+    t.eq(ID[3], resume.resolve('named one ' .. ID[3]))
   end,
   ['no saved conversations lists none'] = function(t)
     require('bureauless.config').setup({ env = { CLAUDE_CONFIG_DIR = vim.fn.tempname() } })
