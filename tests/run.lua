@@ -48,4 +48,5 @@ for _, file in ipairs(files) do
   end
 end
 io.stdout:write(('\n%d passed, %d failed, %d skipped\n'):format(passed, failed, skipped))
-os.exit(failed == 0 and 0 or 1)
+-- cquit, unlike os.exit, removes the temp dir holding the configs the tests made
+vim.cmd.cquit(failed == 0 and 0 or 1)
