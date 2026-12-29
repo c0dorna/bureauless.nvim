@@ -730,6 +730,21 @@ return {
     vim.cmd('wincmd j | close!')
     once('window made taller')
   end,
+  ['7v a dialog taller than the screen leaves what it pushed up once in the history'] = function(t)
+    setup(t)
+    vim.o.lines = 26
+    vim.wait(1500)
+    fake.on('notes file', { { tool = 'Bash', input = { command = 'touch NOTES.md', description = 'Create the notes file' } } })
+    feed('icreate the notes file<CR><Esc>')
+    t.ok(h.shows('Do you want to proceed', 20000), h.screen())
+    vim.wait(1000)
+    t.ok(session.hist_n > 0, 'the dialog pushed nothing up: the screen is too tall for this test')
+    feed('i<CR><Esc>', 3000)
+    local lines = api.nvim_buf_get_lines(session.buf, 0, -1, false)
+    local count = #vim.tbl_filter(function(l) return l:find('Claude Code v', 1, true) ~= nil end, lines)
+    t.eq(1, count, '\n' .. table.concat(lines, '\n'))
+    vim.o.lines = 40
+  end,
   ['7u up and down in the prompt keep the column, wrapped lines too'] = function(t)
     setup(t)
     local long = ('wordy '):rep(40)

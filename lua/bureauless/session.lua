@@ -1301,7 +1301,13 @@ function Session:arrive(texts, inserting)
     where = 'dialog ' .. (not searches and head or name)
   elseif where then
     self.own, self.expect_dialog = false, nil
-    if self.where and self.where ~= 'prompt' then self:dialog_closed() end
+    if self.where and self.where ~= 'prompt' then
+      self:dialog_closed()
+      -- A dialog taller than the screen pushed lines into the history, and Claude draws them
+      -- again from the top once it is gone: as on a taller screen, the older copy goes.
+      self.grown = { at = uv.now(), hist_n = self.hist_n + #self.pending_sb }
+      self:schedule_flush()
+    end
   end
   self.searches = searches
   if not where or where == self.where then return end
