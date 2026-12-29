@@ -60,9 +60,18 @@ function M.group(a)
   return name
 end
 
+--- `BureaulessDim`, for what is not being worked on: Normal's color halfway to its background.
+local function dim()
+  local normal = vim.api.nvim_get_hl(0, { name = 'Normal', link = false })
+  vim.api.nvim_set_hl(0, 'BureaulessDim', { fg = blend(hex(normal.fg) or '#d0d0d0', hex(normal.bg) or '#000000'),
+    default = true })
+end
+dim()
+
 --- Re-applies every group, e.g. after a colorscheme change.
 function M.refresh()
   for _, d in ipairs(defs) do define(d[1], d[2]) end
+  dim()
 end
 
 return M

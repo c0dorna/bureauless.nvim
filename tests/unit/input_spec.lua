@@ -77,6 +77,30 @@ return {
     t.eq({ 'no tabs', 2 }, { input.expand_tabs('no tabs', 2, 4) })
     t.eq({ '  x', nil }, { input.expand_tabs('\tx', nil, 2) })
   end,
+  ['normal_motion: motions move a position in a text that is in no buffer'] = function(t)
+    local m = input.normal_motion
+    t.eq(0, m('one two', 4, '^'))
+    t.eq(6, m('one two', 0, '$')) -- on the last character
+    t.eq(7, m('one two', 6, 'l'), 'one more: past the end, as typing left it')
+    t.eq(6, m('one two', 7, 'h'))
+    t.eq(4, m('one two', 0, 'w'))
+    t.eq(4, m('one two', 7, 'b'))
+    t.eq(2, m('one two', 0, 'e'))
+    t.eq(5, m('one two', 0, 'fw'))
+    t.eq(4, m('one two', 0, 'tw'))
+    t.eq(1, m('one two', 6, 'Fn'))
+    t.eq(3, m('ab\ncd', 0, 'w'), 'w goes on to the next line')
+    t.eq(3, m('ab\ncd', 5, '^'), 'line keys stay on their line')
+    t.eq(0, m('', 0, 'w'))
+    t.eq(2, m('é x', 0, 'w'), 'in characters')
+  end,
+  ['option_rows: a menu option, selected or not, with the rows its text goes on'] = function(t)
+    local rows = { '3. not the menu', '  ❯ 1. Red', '    2. Blue', '    3. my long', '       answer', '', 'Enter to select' }
+    t.eq({ 3, 4 }, { input.option_rows(rows, '3', 7, 1) })
+    t.eq({ 1, 1 }, { input.option_rows(rows, '1', 7, 1) })
+    t.eq({ 0, 0 }, { input.option_rows(rows, '3', 3) }, 'from the top without a start')
+    t.eq({}, { input.option_rows(rows, '4', 7, 1) })
+  end,
   ['mend: an edit inside a placeholder is made as Claude would'] = function(t)
     local P = '[Pasted text #1 +29 lines]'
     local old = 'a ' .. P .. ' b'

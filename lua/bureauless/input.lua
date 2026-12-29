@@ -148,6 +148,26 @@ function M.motion(text, off, to)
   return off
 end
 
+local scratch
+--- Where Neovim's own motion `keys` (`w`, `$`, `fx`, `;` ...) go from character offset `at` in
+--- `text`, which is in no buffer. One past the end of a line is a place, as typing leaves it.
+--- @return integer offset in characters
+function M.normal_motion(text, at, keys)
+  if not (scratch and vim.api.nvim_buf_is_valid(scratch)) then scratch = vim.api.nvim_create_buf(false, true) end
+  local lines = vim.split(text, '\n', { plain = true })
+  vim.api.nvim_buf_set_lines(scratch, 0, -1, false, lines)
+  local row, col = M.position(lines, at)
+  return vim.api.nvim_buf_call(scratch, function()
+    local ve = vim.wo.virtualedit
+    vim.wo.virtualedit = 'onemore'
+    vim.api.nvim_win_set_cursor(0, { row + 1, col })
+    vim.cmd('silent! keepjumps normal! ' .. keys)
+    local c = vim.api.nvim_win_get_cursor(0)
+    vim.wo.virtualedit = ve
+    return M.offset(lines, c[1] - 1, c[2])
+  end)
+end
+
 --- 0-based row of the border above the dialog on screen, or of the prompt line a panel
 --- without a border follows, if any.
 function M.dialog_rule(rows, cols)
@@ -262,6 +282,26 @@ function M.find_field(rows, crow, ccol, known)
     last = crow
   end
   return { first = first, last = last, prefix = prefix, num = num }
+end
+
+--- Rows of option `num` of a menu, selected or not: its numbered row plus the rows its text
+--- continues on, from column `prefix`.
+--- @param from integer? first 0-based row to look at
+--- @return integer? first, integer? last
+function M.option_rows(rows, num, prefix, from)
+  for r = from or 0, #rows - 1 do
+    if (rows[r + 1]:gsub('^%s*❯', '', 1)):find('^%s*' .. num .. '%.%s') then
+      local last = r
+      for q = r + 1, #rows - 1 do
+        local row = rows[q + 1]
+        if row:find('%S') then
+          if #row:match('^ *') < prefix then break end
+          last = q
+        end
+      end
+      return r, last
+    end
+  end
 end
 
 --- 0-based row of what is selected in the dialog on screen: where Claude leaves its hidden

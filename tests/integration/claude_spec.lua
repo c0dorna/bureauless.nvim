@@ -920,11 +920,55 @@ return {
       .. '<Esc>' .. wait(400) .. '<CR>' .. wait(400) .. snap)
     t.eq({ { typing = true, mode = 'i' }, { typing = false, mode = 'i' }, { typing = false, mode = 'i' },
       { typing = false, mode = 'i' }, { typing = true, mode = 'i' }, { typing = true, mode = 'i' } }, snaps())
-    t.ok(screen_has('3. abcdx'), h.screen())
+    t.ok(screen_has('3. xabcd'), h.screen())
     session:send('\27', true)
     t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
-    t.eq('abcdx', wait_prompt('abcdx')) -- Claude keeps the unsent answer in the prompt
-    t.ok(vim.wait(3000, function() return session.shadow == 'abcdx' end, 50), 'buffer did not take it over')
+    t.eq('xabcd', wait_prompt('xabcd')) -- Claude keeps the unsent answer in the prompt
+    t.ok(vim.wait(3000, function() return session.shadow == 'xabcd' end, 50), 'buffer did not take it over')
+    session:goto_lkl(0)
+    feed('cc<Esc>')
+    t.eq('', wait_prompt(''))
+  end,
+  ['9 the free text option keeps its own cursor: motions move it while picking, type keys start from it'] = function(t)
+    setup(t)
+    _G.bl_session, _G.snaps = session, {}
+    local function wait(ms) return '<Cmd>lua vim.wait(' .. ms .. ')<CR>' end
+    -- `nvim -l` never reaches the main loop, where the cursor moves are told
+    local moved = '<Cmd>lua vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })<CR>'
+    -- which buffer lines are dimmed, and which hold the text being typed
+    local snap = '<Cmd>lua local s, ns = _G.bl_session, vim.api.nvim_get_namespaces()["bureauless.dim"]; '
+      .. 'local d = {}; for _, m in ipairs(vim.api.nvim_buf_get_extmarks(s.buf, ns or -1, 0, -1, {})) do '
+      .. 'd[m[2]] = true end; _G.snaps[#_G.snaps + 1] = { dim = d, region = s.region and s.region.field '
+      .. 'and s.region.start, row = s.hist_n + (s.selected or 0) }<CR>'
+    fake.on('ask with a cursor', { { tool = 'AskUserQuestion', input = { questions = { { question = 'Favourite stone?',
+      header = 'Stone', multiSelect = false, options = { { label = 'Onyx', description = 'Black' },
+        { label = 'Opal', description = 'Pale' } } } } } } })
+    feed('iask with a cursor<CR><Esc>')
+    local function option() return session.selected and session.live[session.selected + 1].text:match('❯ *(%d)') end
+    t.ok(vim.wait(20000, function() return option() end, 50), 'no question appeared')
+    vim.wait(500)
+    local function key(k, ms) return k .. wait(ms or 400) end
+    feed('ijj' .. wait(300) .. key('<CR>') .. key('one two three', 600) .. key('<Esc>') .. moved .. snap
+      -- <Esc> leaves the cursor where typing stopped
+      .. key('i') .. key('!', 600) .. snap .. key('<Esc>')
+      .. key('^') .. key('w') .. key('a') .. key('X', 600) .. key('<Esc>') -- one tXwo three!
+      .. key('$') .. key('i') .. key('Y', 600) .. key('<Esc>') -- one tXwo threeY!
+      .. key('F') .. key('o') .. key('C') .. key('Z', 600) .. key('<Esc>') -- one tXwZ
+      .. key('I') .. key('A', 600) .. key('<Esc>') .. key('A') .. key('.', 600) .. key('<Esc>') -- Aone tXwZ.
+      -- off the option and back: still there
+      .. key('k') .. key('j', 300) .. key('h') .. key('i') .. key('-', 600) .. key('<Esc>') -- Aone tXwZ-.
+      -- and where normal mode left it
+      .. key('<Esc>') .. key('0w') .. moved .. key('i') .. key('<Esc>') .. moved .. key('i') .. key('N', 600))
+    t.ok(vim.wait(3000, function()
+      return session.region and session.region.field and session:region_lines()[1] == 'Aone NtXwZ-.'
+    end, 50), vim.inspect(session.region and session:region_lines()))
+    local picking, typing = _G.snaps[1], _G.snaps[2]
+    t.ok(picking.dim[picking.row] and not picking.region, 'the answer is dimmed while picking')
+    t.ok(typing.region and not typing.dim[typing.region], 'the answer is not dimmed while typing')
+    t.ok(typing.dim[typing.region - 1], 'the rest of the question is dimmed while typing')
+    session:send('\27', true)
+    t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
+    t.ok(vim.wait(3000, function() return session.shadow ~= '' end, 50), 'Claude kept no answer')
     session:goto_lkl(0)
     feed('cc<Esc>')
     t.eq('', wait_prompt(''))

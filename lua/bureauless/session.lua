@@ -28,6 +28,7 @@ local bit = require('bit')
 local ns_hl = api.nvim_create_namespace('bureauless.hl')
 local ns_link = api.nvim_create_namespace('bureauless.link')
 local ns_prefix = api.nvim_create_namespace('bureauless.prefix')
+local ns_dim = api.nvim_create_namespace('bureauless.dim')
 
 local PREFIX_COLS = 2
 -- How long after the last keystroke Claude's screen is compared with the buffer, how long
@@ -59,6 +60,10 @@ local MUTE_MS = 1000
 -- or at once with one of TYPE_KEYS (or <CR>). A search field takes typing only after one.
 local FIELD_MS = 1000
 local TYPE_KEYS = 'aiAIoOcC'
+-- On a free text option, what else moves the cursor it keeps of its own, as in normal mode.
+local FIELD_MOTIONS = { h = 'h', l = 'l', w = 'w', b = 'b', e = 'e', W = 'W', B = 'B', E = 'E', ['^'] = '^',
+  ['$'] = '$', [';'] = ';', [','] = ',', [keys.encode('<Home>')] = '0', [keys.encode('<End>')] = '$l' }
+local FIND_KEYS = 'fFtT'
 -- What else picking passes on: moves, <Tab> <S-Tab>, <Space>, option numbers, <CR>.
 local PICK_KEYS = { ['\27[A'] = true, ['\27[B'] = true, ['\27[C'] = true, ['\27[D'] = true, ['\27[5~'] = true,
   ['\27[6~'] = true, ['\t'] = true, ['\27[Z'] = true, [' '] = true, ['\r'] = true }
@@ -596,6 +601,59 @@ function Session:locate(texts, crow, ccol)
   return reg
 end
 
+--- Where in the buffer the cursor that free text option `reg` keeps stands, while the option
+--- shows as Claude draws it. Only non-blank characters are counted, as wrapping hides blanks.
+function Session:field_place(reg, texts, live_row)
+  local saved = self.saved[reg.key]
+  local before = saved and vim.fn.strcharpart(saved[1], 0, saved[3]) or ''
+  local n, blanks = input.len((before:gsub('%s', ''))), #before:match('%s*$')
+  for r = reg.first, reg.last do
+    local col = reg.prefix
+    for ch in vim.fn.strcharpart(texts[r + 1], reg.prefix):gmatch('[%z\1-\127\194-\244][\128-\191]*') do
+      if n == 0 then break end
+      if ch:find('%S') then n = n - 1 end
+      col = col + 1
+    end
+    if (n == 0 or r == reg.last) and live_row[r] then
+      local line = self.live[live_row[r] + 1].text
+      return { self.hist_n + live_row[r] + 1, #vim.fn.strcharpart(line, 0, col + blanks) }
+    end
+  end
+end
+
+--- Dims what is not being worked on in a question: all but the free text option while typing
+--- into it, or else the text such an option holds.
+function Session:dim(texts, live_row)
+  api.nvim_buf_clear_namespace(self.buf, ns_dim, self.hist_n, -1)
+  if not self.dialog then return end
+  local h, cols, region = self.hist_n, self.vt.cols, self.region
+  local function mark(r, col) -- screen row `r`, from character `col` on
+    local i = live_row[r]
+    if not i or region and h + i >= region.start and h + i < region.start + region.count then return end
+    local line = self.live[i + 1].text
+    local from = #vim.fn.strcharpart(line, 0, col)
+    if from < #line then
+      api.nvim_buf_set_extmark(self.buf, ns_dim, h + i, from, { end_col = #line, hl_group = 'BureaulessDim',
+        priority = 4200 })
+    end
+  end
+  local top = input.dialog_rule(texts, cols)
+  if not top then return end
+  if region and region.field then
+    for r = top, #texts - 1 do mark(r, 0) end
+    return
+  end
+  local id = input.dialog_id(texts, cols)
+  local name = id and dialog_name(id)
+  for num, prefix in pairs(name and self.fields[name] or {}) do
+    local saved = self.saved[name .. num]
+    if saved and saved[1] ~= '' then
+      local first, last = input.option_rows(texts, num, prefix, top)
+      for r = first or 1, first and last or 0 do mark(r, prefix) end
+    end
+  end
+end
+
 --- The argument hint Claude shows after a command ("/model [model]"), which nobody typed. It
 --- has a color; typed arguments have none. Returns the text before it, with the prefix.
 local function arg_hint(reg, row)
@@ -827,7 +885,8 @@ function Session:flush()
   self:check_unknown(texts)
   local reg = self:locate(texts, crow, ccol)
   self:park_field(reg)
-  if self.park then reg = nil end -- still choosing: the field is one more option
+  local parked = self.park and reg
+  if parked then reg = nil end -- still choosing: the field is one more option
   local old = self.region
   if reg then
     if not self.ready and not reg.field then self:started() end
@@ -934,6 +993,8 @@ function Session:flush()
   -- index in `live`
   self.selected = not reg and live_row[input.find_selected(texts, vt.cols, not vt.cursor_visible and crow or nil) or -1]
     or nil
+  self.park_at = parked and self:field_place(parked, texts, live_row) or nil
+  self:dim(texts, live_row)
 
   if self.region then
     self.dialog = self.region.field or false
@@ -1050,6 +1111,7 @@ function Session:prompt_lines(live, reg, first_row, body)
   if at < pb then head[#head + 1] = { first_row.text:sub(at + 1, pb), 'Normal' } end
   local width = vim.fn.strdisplaywidth(first_row.text:sub(1, pb))
   if width < reg.prefix then head[#head + 1] = { (' '):rep(reg.prefix - width), 'Normal' } end
+  if reg.field then for _, chunk in ipairs(head) do chunk[2] = 'BureaulessDim' end end -- only its text stands out
   local plines = vim.split(body, '\n', { plain = true })
   local placeholder = reg.field and self.shadow == '' and self.vt:cell_dim(reg.first, reg.prefix)
     and strip(first_row, reg.prefix) or nil
@@ -1188,7 +1250,7 @@ function Session:park_field(reg)
   local key = reg and reg.field and reg.key or reg == nil and self.dialog and self.vt.cursor_visible and self.field_on
     or nil
   if key == self.field_on then return end
-  self.field_on, self.park = key, nil
+  self.field_on, self.park, self.finding = key, nil, nil
   if key and self.dialog_insert then
     local park = { key = key }
     self.park = park
@@ -1198,8 +1260,39 @@ end
 
 --- Stops choosing on the free text option in focus: insert mode types into it.
 function Session:unpark()
-  self.park, self.unparked = nil, true
+  self.park, self.unparked, self.finding = nil, true, nil
   if not self.destroyed then self:schedule_flush() end
+end
+
+--- A type key on the free text option while picking: what it does in normal mode, from the
+--- cursor the option keeps (`a` types after it, `A` at the end of its line, `c` takes a motion).
+function Session:retype(key)
+  self.park, self.finding = nil, nil
+  vim.cmd.stopinsert()
+  -- before any key typed after it
+  api.nvim_feedkeys(vim.keycode(('<Cmd>lua require("bureauless.session").retype(%d, %q)<CR>'):format(self.buf, key)),
+    'ni', false)
+end
+
+function M.retype(buf, key)
+  local self = M.by_buf[buf]
+  if not self then return end
+  self:flush()
+  local win = self:win()
+  if not (win and self.region and self.region.field) then return end
+  local lines, row, col = self:goto_lkl(win)
+  -- normal mode has no place after the last character: `i` there is `a`, and `C` changes nothing
+  if (key == 'i' or key == 'C') and col >= #lines[row + 1] and col > 0 then key = 'a' end
+  api.nvim_feedkeys(key, 'ni', false)
+end
+
+--- Moves the cursor that the free text option in focus keeps, while picking.
+function Session:field_motion(motion)
+  self.finding = nil
+  local saved = self.park and self.saved[self.park.key]
+  if not saved or motion:find('%c') then return end
+  saved[3] = input.normal_motion(saved[1], math.min(saved[3], input.len(saved[1])), motion)
+  self:schedule_flush()
 end
 
 --- Whether insert mode picks options while Claude's text cursor is out: on a free text
@@ -1251,8 +1344,14 @@ end
 function Session:pick_key(bytes)
   local type_key = #bytes == 1 and TYPE_KEYS:find(bytes, 1, true)
   if self.search_typing or self.vt.cursor_visible and not self:aside() then return bytes end
+  if self.park and self.finding then return self:field_motion(self.finding .. bytes) end
   if bytes == 'j' or bytes == 'k' then return bytes == 'j' and KEY_DOWN or KEY_UP end
-  if self.park and (bytes == '\r' or type_key) then return self:unpark() end
+  if self.park then
+    if bytes == '\r' then return self:unpark() end
+    if type_key then return self:retype(bytes) end
+    if FIND_KEYS:find(bytes, 1, true) and #bytes == 1 then self.finding = bytes; return end
+    if FIELD_MOTIONS[bytes] then return self:field_motion(FIELD_MOTIONS[bytes]) end
+  end
   if self.searches and type_key then
     self.search_typing = true
     return self:flush()
@@ -1296,7 +1395,8 @@ end
 
 function Session:update_cursor_shape()
   if api.nvim_get_current_buf() ~= self.buf then return end
-  hide_cursor(self.dialog_insert and (self:aside() or not self.vt.cursor_visible) and not self.destroyed or false)
+  hide_cursor(self.dialog_insert and not self.park_at and (self:aside() or not self.vt.cursor_visible)
+    and not self.destroyed or false)
 end
 
 --- Moves the cursor back into the prompt box (nearest edge). Insert mode never leaves
@@ -1328,6 +1428,10 @@ end
 --- Puts the cursor where Claude's own cursor is (a dialog's search field). While Claude
 --- hides it, the selected option is the place.
 function Session:goto_claude_cursor(win, rows, crow, ccol)
+  if self.park_at then -- picking on a free text option: the cursor it keeps
+    self.expect_cursor = nil
+    return pcall(api.nvim_win_set_cursor, win, self.park_at)
+  end
   if not self.vt.cursor_visible or self:aside() then
     self.expect_cursor = nil
     return self:goto_selection(win)
@@ -1668,6 +1772,7 @@ function Session:on_cursor()
     self:follow_cursor()
     return
   end
+  if self.park then return end -- <Esc> steps back, but the field keeps where typing stopped
   if self.region and not self.dialog_insert and api.nvim_get_mode().mode:find('^i')
       and not self:cursor_in_region() then
     self:clamp(api.nvim_get_current_win())
@@ -1893,7 +1998,7 @@ end
 
 -- Keys with no character that a dialog may use. Without a mapping they would move the cursor
 -- in the buffer, and an Alt key would end insert mode.
-local DIALOG_KEYS = { '<PageUp>', '<PageDown>', '<Insert>' }
+local DIALOG_KEYS = { '<PageUp>', '<PageDown>', '<Insert>', '<Home>', '<End>' }
 for _, mod in ipairs({ 'S', 'C', 'M' }) do
   for _, key in ipairs({ 'Up', 'Down', 'Left', 'Right', 'Home', 'End' }) do
     DIALOG_KEYS[#DIALOG_KEYS + 1] = ('<%s-%s>'):format(mod, key)

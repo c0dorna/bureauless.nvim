@@ -153,8 +153,15 @@ letters do nothing.
 
 Typing only starts on purpose. On a question's free text option ("Type
 something else") a type key (`a i A I o O c C`) or <CR> starts it, and so
-does staying on the option for a second. The cursor goes to where typing
-stopped last time, or to the start. A search (`/resume`) takes typing after a
+does staying on the option for a second. The option keeps a cursor of its
+own, shown while picking: where typing stopped, or normal mode left it, even
+after moving off the option and back. <CR>, the second and `i` type there; the
+other type keys do what they do in normal mode from it (`a` after it, `A` at
+the end of its line, `c` waits for a motion). While picking on the option,
+`h l w b e W B E ^ $ f F t T ; ,` <Home> and <End> move that cursor; `j`, `k`
+and the other picking keys still pick. While typing into it the rest of the
+question is dimmed, and otherwise its text is (highlight `BureaulessDim`).
+A search (`/resume`) takes typing after a
 type key too, or `/` where the menu says "/ to search": <CR> confirms the
 selected entry. Leaving insert mode while typing (<Esc>, <C-c>, or a mapping
 such as `jk`) goes back to picking; on the free text option the second starts
