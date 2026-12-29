@@ -11,6 +11,7 @@ local COLORS = { red = '#e06c75', orange = '#e5a050', yellow = '#e5c07b', green 
   blue = '#61afef', purple = '#c678dd', pink = '#f0a0c8' }
 
 local list, buf, win -- the conversations are read once per command line
+local wildmode -- the user's 'wildmode', while the menu opens without taking an id
 
 local function group(color) return 'BureaulessColor' .. color:gsub('^%l', string.upper) end
 
@@ -83,13 +84,25 @@ function M.on_changed()
   if not arg then return close() end
   -- The menu opens by itself once the command is typed. Not while a filter is typed after it:
   -- with 'wildmode' "longest" the only match would take the place of the typed word.
-  if arg == '' and vim.fn.wildmenumode() == 0 then vim.fn.wildtrigger() end
+  -- only the menu that opens by itself selects nothing: <Tab> does what the user set again
+  if arg ~= '' and wildmode then vim.o.wildmode, wildmode = wildmode, nil end
+  if arg == '' and vim.fn.wildmenumode() == 0 then
+    -- with "full" first (Neovim's own) opening the menu would put the first id on the line, and
+    -- what is typed after would go after it instead of narrowing the list
+    local first = vim.o.wildmode:match('^[^,]*')
+    if not wildmode and not first:find('noselect') and not first:find('longest') then
+      wildmode = vim.o.wildmode
+      vim.o.wildmode = 'noselect:' .. vim.o.wildmode
+    end
+    vim.fn.wildtrigger()
+  end
   vim.schedule(M.update)
 end
 
 function M.on_leave()
   close()
   list = nil
+  if wildmode then vim.o.wildmode, wildmode = wildmode, nil end
 end
 
 return M

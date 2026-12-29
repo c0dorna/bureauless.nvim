@@ -3,7 +3,7 @@
 local root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h')
 local ID = { 'aaaaaaaa-0000-4000-8000-000000000001', 'bbbbbbbb-0000-4000-8000-000000000002' }
 
-local function start()
+local function start(wildmode)
   local ch = vim.fn.jobstart({ vim.v.progpath, '--embed', '--clean' }, { rpc = true })
   local e = {}
   function e.lua(code, ...) return vim.rpcrequest(ch, 'nvim_exec_lua', code, { ... }) end
@@ -12,9 +12,9 @@ local function start()
   vim.rpcrequest(ch, 'nvim_ui_attach', 100, 20, {})
   local config = vim.fn.tempname()
   e.lua([[
-    local root, config, ids = ...
+    local root, config, ids, wildmode = ...
     vim.opt.rtp:prepend(root)
-    vim.o.wildmode = 'longest:full,full'
+    if wildmode ~= vim.NIL then vim.o.wildmode = wildmode end
     local dir = vim.fs.joinpath(config, 'projects', (vim.fn.getcwd():gsub('[^%w]', '-')))
     vim.fn.mkdir(dir, 'p')
     local names, colors = { 'Fix the parser', 'Tidy the panes' }, { 'purple' }
@@ -29,7 +29,7 @@ local function start()
     end
     require('bureauless').setup({ env = { CLAUDE_CONFIG_DIR = config } })
     vim.cmd.runtime('plugin/bureauless.lua')
-  ]], root, config, ID)
+  ]], root, config, ID, wildmode or vim.NIL)
   return e
 end
 
@@ -55,7 +55,7 @@ local NAMES = [[
 
 return {
   ['typing /resume opens the menu, with each id named beside it in its color'] = function(t)
-    local e = start()
+    local e = start('longest:full,full')
     local ok, err = xpcall(function()
       e.keys(':BL /resume ', 300)
       local got = e.lua(NAMES)
@@ -74,6 +74,20 @@ return {
       t.eq(vim.NIL, e.lua(NAMES), 'the names stay after the command line')
       e.keys(':BL /resume Tidy<Tab>', 300) -- a part of the name
       t.eq('BL /resume ' .. ID[2], e.lua('return vim.fn.getcmdline()'))
+    end, debug.traceback)
+    e.stop()
+    if not ok then error(err, 0) end
+  end,
+  ["with Neovim's own 'wildmode' the menu opens without taking an id, and puts it back after"] = function(t)
+    local e = start()
+    local ok, err = xpcall(function()
+      e.keys(':BL /resume ', 300)
+      t.ok(e.lua(NAMES) ~= vim.NIL, 'no menu')
+      t.eq('BL /resume ', e.lua('return vim.fn.getcmdline()'), 'an id was taken before any key')
+      e.keys('Tidy<Tab>', 300) -- what is typed narrows the list, not lengthens an id
+      t.eq('BL /resume ' .. ID[2], e.lua('return vim.fn.getcmdline()'))
+      e.keys('<Esc>', 200)
+      t.eq('full', e.lua('return vim.o.wildmode'))
     end, debug.traceback)
     e.stop()
     if not ok then error(err, 0) end
