@@ -758,7 +758,8 @@ return {
     setup(t)
     vim.o.lines = 26
     vim.wait(1500)
-    fake.on('notes file', { { tool = 'Bash', input = { command = 'touch NOTES.md', description = 'Create the notes file' } } })
+    -- a file of its own: the command really runs, in the folder the tests run in
+    fake.on('notes file', { { tool = 'Bash', input = { command = 'touch ' .. vim.fn.tempname(), description = 'Create the notes file' } } })
     feed('icreate the notes file<CR><Esc>')
     t.ok(h.shows('Do you want to proceed', 20000), h.screen())
     vim.wait(1000)
