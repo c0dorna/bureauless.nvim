@@ -2014,6 +2014,21 @@ function Session:attach()
   api.nvim_create_autocmd('BufWipeout', {
     group = self.augroup, buffer = self.buf, callback = function() self:destroy() end,
   })
+  -- No window shows the session any more: `on_close_pane` decides
+  api.nvim_create_autocmd('BufHidden', {
+    group = self.augroup, buffer = self.buf, callback = function()
+      vim.schedule(function()
+        local how = self.opts.on_close_pane
+        if self.destroyed or #vim.fn.win_findbuf(self.buf) > 0 or not how or how == 'hide' then return end
+        if type(how) == 'function' then return how(self) end
+        if self:working() then
+          return vim.notify('bureauless: Claude is still working, so it keeps running: :BL /close ends it',
+            vim.log.levels.WARN)
+        end
+        self:close()
+      end)
+    end,
+  })
 end
 
 function Session:resize()

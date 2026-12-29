@@ -131,7 +131,14 @@ Files that Claude hands to an editor (`/memory`, `/keybindings`) open in a split
 
 ## Closing
 
-Closing the window (`:q`) only hides the buffer, and Claude keeps running: `:b Bureauless` brings it back. Quitting Neovim ends it, together with the reply and the commands it is running; `/resume` brings back the conversation, not those. So Neovim refuses `:qa` while Claude is replying, waits for permission or has something in the background, like it does for unsaved changes. `:qa!` quits anyway, and `guard_quit = false` turns this off.
+Closing the window (`:q`) only hides the buffer, and Claude keeps running: `:b Bureauless` brings it back. To end Claude with its last window instead, set `on_close_pane = 'end'` (a session that is still working keeps running, with a warning), or give a function, called with the session:
+
+```lua
+on_close_pane = 'end',
+-- or decide yourself, e.g. end it only when nothing is typed in the prompt:
+on_close_pane = function(session) if session.shadow == '' then session:close() end end,
+```
+ Quitting Neovim ends it, together with the reply and the commands it is running; `/resume` brings back the conversation, not those. So Neovim refuses `:qa` while Claude is replying, waits for permission or has something in the background, like it does for unsaved changes. `:qa!` quits anyway, and `guard_quit = false` turns this off.
 
 `:BL /close` ends Claude, stops its background commands, removes the buffer and puts back the buffer the window showed before. `/exit` does the same, but Claude asks first when something still runs. The conversation is kept by Claude, for `/resume`. To do something else with the window, for example open the file explorer when there was nothing in it before:
 
@@ -154,6 +161,7 @@ require('bureauless').setup({
   close_on_exit = true,  -- close the buffer after /exit
   guard_quit = true,     -- no `:qa` while Claude works
   on_close = nil,        -- function(win, empty), see "Closing"
+  on_close_pane = 'hide', -- 'hide', 'end' or function(session), see "Closing"
   on_split = nil,        -- function(win), see "Usage"
   env = {},
   auto_insert = true,    -- insert mode on start, and for dialogs opened in normal mode

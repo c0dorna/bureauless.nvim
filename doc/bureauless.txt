@@ -198,6 +198,11 @@ pause for a moment. Files that Claude hands to an editor (`/memory`,
 5. CLOSING                                               *bureauless-closing*
 
 Closing the window (`:q`) only hides the buffer, and Claude keeps running.
+`on_close_pane = 'end'` ends Claude with its last window instead (one still
+working keeps running, with a warning); a function is called with the session
+and decides: >lua
+    on_close_pane = function(session) session:close() end
+<
 Quitting Neovim ends it, together with the reply and the commands it is
 running, so Neovim refuses `:qa` while Claude is replying, waits for
 permission or has something in the background. `:qa!` quits anyway.
@@ -224,6 +229,7 @@ the session back into a buffer.
       close_on_exit = true,  -- close the buffer after /exit
       guard_quit = true,     -- no :qa while Claude works
       on_close = nil,        -- function(win, empty)
+      on_close_pane = 'hide', -- 'hide', 'end' or function(session)
       on_split = nil,        -- function(win)
       env = {},              -- extra environment for Claude
       auto_insert = true,    -- insert mode on start and for dialogs

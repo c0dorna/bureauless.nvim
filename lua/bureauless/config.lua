@@ -21,6 +21,10 @@ M.defaults = {
   --- Called in each window that showed a closed session, as on_close(win, empty). The window
   --- is back on the buffer it had before; `empty` is true when there was none.
   on_close = nil,
+  --- What closing the last window that shows a session does: 'hide' keeps Claude running in
+  --- the hidden buffer (`:b Bureauless` brings it back), 'end' ends it as `:BL /close` does
+  --- (unless it is still working), or a function, called as on_close_pane(session).
+  on_close_pane = 'hide',
   --- Called in the window split off a session's window, as on_split(win). The split divides
   --- the whole session (both its windows) and starts on an empty buffer, which this may change.
   on_split = nil,
