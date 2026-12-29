@@ -59,4 +59,53 @@ return {
     vim.fn.chdir(home)
     if not ok then error(err, 0) end
   end,
+  ["Claude's own /resume in a running session takes one from another directory too"] = function(t)
+    local home = vim.fn.getcwd()
+    local root = vim.fn.tempname()
+    local alpha, beta = root .. '/alpha', root .. '/beta'
+    vim.fn.mkdir(alpha, 'p')
+    vim.fn.mkdir(beta, 'p')
+    alpha, beta = vim.uv.fs_realpath(alpha), vim.uv.fs_realpath(beta)
+    local copy = function() end
+    vim.g.clipboard = { name = 'test', copy = { ['+'] = copy, ['*'] = copy },
+      paste = { ['+'] = function() return {} end, ['*'] = function() return {} end } }
+    vim.fn.chdir(alpha)
+    local ok, err = pcall(function()
+      local first = h.start(t)
+      fake.on('note from alpha', { { text = 'Alpha noted' } })
+      feed('inote from alpha<CR><Esc>')
+      t.ok(h.shows('Alpha noted', 20000), h.screen())
+      vim.wait(1000)
+      first:close()
+      local path = h.env.CLAUDE_CONFIG_DIR .. '/.claude.json'
+      local cfg = vim.json.decode(table.concat(vim.fn.readfile(path), '\n'))
+      cfg.projects[beta] = { hasTrustDialogAccepted = true }
+      vim.fn.writefile({ vim.json.encode(cfg) }, path)
+      vim.fn.chdir(beta)
+      local s = require('bureauless').open()
+      h.session = s
+      local win = api.nvim_get_current_win()
+      t.ok(vim.wait(20000, function() return s.region ~= nil end, 100), 'no prompt box')
+      vim.wait(500)
+      h.command('resume')
+      t.ok(h.shows('Resume session', 10000), h.screen())
+      vim.wait(1000)
+      s:send('\1', true)
+      t.ok(h.shows('note from alpha'), h.screen())
+      vim.wait(500)
+      s:send('\r', true)
+      local new
+      t.ok(vim.wait(20000, function()
+        new = require('bureauless').get(api.nvim_win_get_buf(win))
+        return new and new ~= s and new.region ~= nil
+      end, 100), 'the session did not follow it: ' .. vim.inspect({ destroyed = s.destroyed, moving = s.moving })
+        .. h.screen())
+      h.session = new
+      t.eq(alpha, new.cwd)
+      t.ok(h.shows('Alpha noted', 10000), h.screen())
+      t.ok(s.destroyed, 'the old Claude still runs')
+    end)
+    vim.fn.chdir(home)
+    if not ok then error(err, 0) end
+  end,
 }

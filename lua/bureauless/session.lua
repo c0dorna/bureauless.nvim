@@ -426,16 +426,18 @@ function Session:resume_args()
   return vim.list_extend(fresh_args(self.args), { '--resume', id })
 end
 
---- After a conversation from another directory is picked in `/resume`, Claude exits and prints
---- the command that resumes it there. The session runs it instead, in the same window.
+--- After a conversation from another directory is picked in `/resume`, Claude prints the
+--- command that resumes it there: it exits when the picker was the one it started with, or goes
+--- on with the conversation it had. The session runs that command instead, in the same window.
 --- Returns true when it does.
 function Session:follow_move()
+  if self.moving then return true end
+  -- only right after the picker of `/resume`, with its message on the screen
+  if not (self.picker_at and uv.now() - self.picker_at < MOVE_MS) then return false end
   local rows = {}
   for r = 0, self.vt.rows - 1 do rows[#rows + 1] = self.vt:row(r).text end
   local text = table.concat(rows, '\n')
-  -- only right after the picker of `/resume`, with its message on the screen
-  if not (self.picker_at and uv.now() - self.picker_at < MOVE_MS) then return false end
-  if not ('\n' .. text):find('\n%s*This session is from a different directory') then return false end
+  if not text:find('This session is from a different directory.', 1, true) then return false end
   -- the command may be wrapped over several rows
   local dir, id = moved_session((text:match('To resume, run:(.*)') or ''):gsub('%(Command.*', ''):gsub('\n', ''))
   -- and only one that is saved for that directory: the text alone does not start anything
@@ -444,10 +446,10 @@ function Session:follow_move()
   if not (real and vim.uv.fs_stat(('%s/projects/%s/%s.jsonl'):format(home, real:gsub('[^%w]', '-'), id))) then
     return false
   end
-  dir = real
-  local win = self:win()
-  M.reopen({ buf = self.buf, win = win, prev = self.prev, cwd = dir,
-    args = vim.list_extend(fresh_args(self.args), { '--resume', id }) })
+  self.moving = true
+  local t = { buf = self.buf, win = self:win(), prev = self.prev, cwd = real,
+    args = vim.list_extend(fresh_args(self.args), { '--resume', id }) }
+  vim.schedule(function() M.reopen(t) end) -- not from inside a redraw
   return true
 end
 
@@ -997,6 +999,8 @@ function Session:flush()
   end
   local crow, ccol = vt:cursor()
   self:check_unknown(texts)
+  -- `/resume` in a conversation, with one from another directory picked: Claude stays
+  if self.picker_at and not self.exited and self:follow_move() then return end
   local reg = self:locate(texts, crow, ccol)
   self:park_field(reg)
   local parked = self.park and reg
