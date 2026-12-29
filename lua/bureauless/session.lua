@@ -43,6 +43,7 @@ local HOLD_MAX_MS, CANCEL_MS = 2000, 500
 -- what scrolls off its top could not be read back.
 local GROW_ROWS, GROW_MAX, BOX_MARGIN = 50, 1000, 8
 local REDRAW_MS = 1000 -- how long Claude may take to draw on a resized screen
+local MOVE_MS = 10000 -- how soon after the picker of `/resume` Claude's exit may name another directory
 local HINT_MS = 2500
 local ECHO_MS = 2000 -- longest wait for typed text to show up before a key like <CR>
 local PASTE_MS = 2000 -- a paste counts for the sync that follows it, never for later edits
@@ -432,14 +433,18 @@ function Session:follow_move()
   local rows = {}
   for r = 0, self.vt.rows - 1 do rows[#rows + 1] = self.vt:row(r).text end
   local text = table.concat(rows, '\n')
-  if not text:find('session is from a different directory', 1, true) then return false end
+  -- only right after the picker of `/resume`, with its message on the screen
+  if not (self.picker_at and uv.now() - self.picker_at < MOVE_MS) then return false end
+  if not ('\n' .. text):find('\n%s*This session is from a different directory') then return false end
   -- the command may be wrapped over several rows
   local dir, id = moved_session((text:match('To resume, run:(.*)') or ''):gsub('%(Command.*', ''):gsub('\n', ''))
-  -- and only one that is saved: the text alone does not start anything
+  -- and only one that is saved for that directory: the text alone does not start anything
   local home = self.opts.env.CLAUDE_CONFIG_DIR or vim.env.CLAUDE_CONFIG_DIR or (vim.env.HOME .. '/.claude')
-  if not dir or #vim.fn.glob(vim.fn.fnameescape(home) .. '/projects/*/' .. id .. '.jsonl', false, true) == 0 then
+  local real = dir and vim.uv.fs_realpath(dir)
+  if not (real and vim.uv.fs_stat(('%s/projects/%s/%s.jsonl'):format(home, real:gsub('[^%w]', '-'), id))) then
     return false
   end
+  dir = real
   local win = self:win()
   M.reopen({ buf = self.buf, win = win, prev = self.prev, cwd = dir,
     args = vim.list_extend(fresh_args(self.args), { '--resume', id }) })
@@ -1263,6 +1268,7 @@ function Session:arrive(texts, inserting)
     -- a text field on the first line ("search prompts: ..."): what is typed is not its name
     if self.vt.cursor_visible and row == self.vt:cursor() then name, searches = name:match('^[^:]*'), true end
     local all = table.concat(texts, '\n')
+    if all:find('\n%s*Resume session%s*\n') then self.picker_at = uv.now() end -- last seen
     -- where "/" starts the search, letters are not text until then
     if all:find('⌕', 1, true) and not all:find('/ to search', 1, true) then searches = true end
     local head = input.dialog_head(texts, self.vt.cols)
