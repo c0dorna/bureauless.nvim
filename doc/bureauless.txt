@@ -189,9 +189,13 @@ the prompt box's border rows and the window's first and last columns with
 `BureaulessFocus`, or the conversation's first and last rows and columns with
 `BureaulessFocusLog`. A selection stays in the window it started in, and
 page keys (<PageUp>, <PageDown>, CTRL-F, CTRL-B, CTRL-D, CTRL-U) scroll the
-window they are typed in without leaving it. `:q` in either closes both. Splitting either one divides the whole session and opens an
-empty buffer in the new window; `on_split`, called as on_split(win) in it, can
-open something else. `split = false` keeps one window.
+window they are typed in without leaving it. `:q` in either closes both.
+Splitting either one divides the whole session and opens an empty buffer in
+the new window; `on_split`, called as on_split(win) in it, can open something
+else. A split that opens a file (`:vsplit file`) goes around both as well, with
+the file in it. Another buffer opened in the prompt box's window (`:enew`, `:b`)
+takes the place of both. `split = false` keeps one window. Rows past a short
+conversation stay blank, as in a terminal.
 
 When a dialog comes up while you are typing, it ignores your keys until you
 pause for a moment. Files that Claude hands to an editor (`/memory`,

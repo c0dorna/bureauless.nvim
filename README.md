@@ -167,15 +167,53 @@ Wherever the cursor is in the conversation, a type key (`a` `A` `i` `I` `o` `O`)
 
 ### Two windows on one buffer
 
-The conversation above, the prompt box (or a dialog) below, always in view. `<C-w>k` and `<C-w>j`, or any motion past the border, move between them; coming from another window always lands on the prompt. The focused one gets a frame: cyan around the prompt box (`BureaulessFocus`), yellow around the conversation (`BureaulessFocusLog`). `:q` in either closes both, and splitting either divides the whole session.
+The conversation above, the prompt box (or a dialog) below, always in view. `<C-w>k` and `<C-w>j`, or any motion past the border, move between them; coming from another window always lands on the prompt. The focused one gets a frame: cyan around the prompt box (`BureaulessFocus`), yellow around the conversation (`BureaulessFocusLog`). `:q` in either closes both. Splitting either divides the whole session, a split that opens a file (`:vsplit file`) too, and another buffer opened in the prompt box's window (`:enew`, `:b`) takes the place of both.
 
 ![Moving between the prompt box and the conversation, with their frames](https://raw.githubusercontent.com/c0dorna/bureauless.nvim/assets/f-panes.gif)
 
-![The session next to a file: moving between its windows and the file](https://raw.githubusercontent.com/c0dorna/bureauless.nvim/assets/f-focus.gif)
-
 - `split` (`true`): `false` keeps one window.
-- `on_split` (`nil`): `function(win)`, called in a window split off the session, which starts on an empty buffer.
+- `on_split` (`nil`): `function(win)`, called in a window split off the session, which starts on an empty buffer. Not called for a split that opened a file.
 - `keys.conversation_top`, `keys.conversation_bottom` (`\g`, `\G`): first and last line of the conversation.
+
+### With and without Iris
+
+[Iris](https://github.com/c0dorna/iris.nvim) puts color effects on Neovim's windows and highlight groups. Bureauless needs nothing from it, and gives it something to aim at: the session's windows have the filetype `bureauless`, and their frames are the `BureaulessFocus` and `BureaulessFocusLog` groups. Without Iris, the frame alone tells which of the session's windows has the focus.
+
+![Without Iris: the session next to a file, moving between its windows and the file](https://raw.githubusercontent.com/c0dorna/bureauless.nvim/assets/f-focus.gif)
+
+With the setup below, any window without the focus is dimmed unless it belongs to the session, the session's window flashes for a moment as it gets the focus, and the frame breathes.
+
+![With Iris: the file dimmed while the session has the focus, and the frame breathing](https://raw.githubusercontent.com/c0dorna/bureauless.nvim/assets/f-focus-iris.gif)
+
+```lua
+local n, when = require('iris.node'), require('iris').when
+require('iris').setup({
+  bindings = {
+    -- a window without the focus is dimmed, unless it is one of the session's
+    {
+      when = when.all_of('unfocused', when.not_('filetype:bureauless')),
+      target = 'window',
+      graph = n.brightness({ factor = 0.5, color = n.saturation({ factor = 0.5 }) }),
+    },
+    -- a short flash on the session window that gets the focus
+    {
+      when = when.all_of('focused', 'filetype:bureauless'),
+      once = 0.15,
+      target = 'window',
+      graph = n.brightness({ factor = n.since({ from = 1.45, to = 1.0 }) }),
+    },
+    -- the focused window's frame breathes
+    {
+      when = 'always',
+      target = 'group:bureauless_focus',
+      graph = n.brightness({
+        factor = n.math({ a = 0.8, b = n.math({ a = n.wave({ frequency = 0, speed = 0.35 }), b = 0.45, op = 'mul' }) }),
+      }),
+    },
+  },
+  groups = { bureauless_focus = { 'BureaulessFocus', 'BureaulessFocusLog' } },
+})
+```
 
 ### The view stays where you read
 
