@@ -174,6 +174,15 @@ local function box_first(s)
   return math.min(s.region and s.region.start + 1 or s.box_top + 2, api.nvim_buf_line_count(s.buf))
 end
 
+--- Whether window `w` cuts the pair: beside one of the two only, or between them.
+local function cut(s, w)
+  if not M.active(s) then return false end
+  local lp, bp = api.nvim_win_get_position(s.log_win), api.nvim_win_get_position(s.box_win)
+  if lp[2] ~= bp[2] or api.nvim_win_get_width(s.log_win) ~= api.nvim_win_get_width(s.box_win) then return true end
+  local row = api.nvim_win_get_position(w)[1]
+  return row > lp[1] and row < bp[1]
+end
+
 --- Splits the session's window `win` into the pair; `win` becomes the box.
 function M.attach(s, win)
   sessions[s.buf] = s
@@ -238,11 +247,15 @@ function M.attach(s, win)
   api.nvim_create_autocmd('WinNew', {
     group = group, callback = function()
       if s.splitting then return end
+      -- split off the pair: it shows the session now, though `:vsplit file` puts the file in it
+      -- before the split can be moved
+      local cur = api.nvim_get_current_win()
+      local off = api.nvim_win_get_buf(cur) == s.buf and cur or nil
       vim.schedule(function()
         for _, w in ipairs(api.nvim_tabpage_list_wins(0)) do
           -- a split moved before this one closes windows on the way
-          if valid(w) and api.nvim_win_get_buf(w) == s.buf and w ~= s.box_win and w ~= s.log_win
-              and api.nvim_win_get_config(w).relative == '' then
+          if valid(w) and (api.nvim_win_get_buf(w) == s.buf or w == off and cut(s, w)) and w ~= s.box_win
+              and w ~= s.log_win and api.nvim_win_get_config(w).relative == '' then
             M.resplit(s, w)
           end
         end
@@ -269,8 +282,8 @@ local function in_row(win, node, kind)
 end
 
 --- A window split off one of the pair: the split goes around the pair instead, and shows
---- what `on_split` opens in it rather than the session a second time. The new window is the
---- side the cursor is on after the split.
+--- what the split opened (`:vsplit file`) or else what `on_split` opens in it, rather than the
+--- session a second time. The new window is the side the cursor is on after the split.
 function M.resplit(s, new)
   if not (valid(new) and M.active(s)) or s.destroyed then return end
   local p, lp = api.nvim_win_get_position(new), api.nvim_win_get_position(s.log_win)
@@ -284,17 +297,25 @@ function M.resplit(s, new)
   if cur == s.box_win or cur == s.log_win then
     dir, enter = ({ left = 'right', right = 'left', above = 'below', below = 'above' })[dir], true
   end
+  -- what the split opened already (`:vsplit file`) goes along, where it was in it
+  local shown = api.nvim_win_get_buf(new)
+  local opened, at = shown ~= s.buf and shown or nil, api.nvim_win_get_cursor(new)
   pcall(api.nvim_win_close, new, true)
   M.detach(s) -- the box alone, so the split divides the whole pair
-  local buf = api.nvim_create_buf(true, false)
+  local buf = opened or api.nvim_create_buf(true, false)
   s.splitting = true
   local win = api.nvim_open_win(buf, true, { split = dir, win = s.box_win, [vertical and 'width' or 'height'] = size })
   split(s)
   s.splitting = nil
-  -- on_split runs with the new window current, as commands like :edit act on that one
-  if s.opts.on_split then s.opts.on_split(win) end
+  if opened then
+    pcall(api.nvim_win_set_cursor, win, at)
+  elseif s.opts.on_split then -- with the new window current, as commands like :edit act on that one
+    s.opts.on_split(win)
+  end
   if not enter and valid(s.box_win) then api.nvim_set_current_win(s.box_win) end
-  if api.nvim_win_get_buf(win) ~= buf and api.nvim_buf_is_valid(buf) then pcall(api.nvim_buf_delete, buf, {}) end
+  if not opened and api.nvim_win_get_buf(win) ~= buf and api.nvim_buf_is_valid(buf) then
+    pcall(api.nvim_buf_delete, buf, {})
+  end
 end
 
 local function set_top(win, top)
