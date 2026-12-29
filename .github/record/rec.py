@@ -176,7 +176,12 @@ class Scene:
         self.run('kill-server')
         if os.path.exists(self.sock):
             os.remove(self.sock)
-        envs = {'HOME': self.home, 'TERM': 'tmux-256color', 'DEMO_ROOT': os.path.dirname(os.path.dirname(HERE)),
+        # the plugin through a link in the build folder: paths Claude shows (its editor command) name
+        # that folder, not where the checkout lives
+        root = os.path.join(BUILD, 'bureauless.nvim')
+        if not os.path.islink(root):
+            os.symlink(os.path.dirname(os.path.dirname(HERE)), root)
+        envs = {'HOME': self.home, 'TERM': 'tmux-256color', 'DEMO_ROOT': root,
                 'DEMO_LUA': os.path.join(HERE, 'scenes', lua) if lua else '', 'DEMO_START': '1' if start else '',
                 'DEMO_NAME': session or '', 'DEMO_FILE': file}
         envs.update(env or {})
