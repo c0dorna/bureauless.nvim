@@ -15,7 +15,7 @@ import time
 import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BUILD = os.environ.get('BUILD', '/tmp/bureauless-record')
+BUILD = os.environ.get('BUILD') or os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'bureauless-record')
 
 FS, LH = 14, 18
 CW = FS * 0.6021
