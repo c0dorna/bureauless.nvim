@@ -348,6 +348,8 @@ return {
     t.eq(session.region.start - 1, top, 'the box starts at the prompt box border')
     t.eq(top + 1, vim.fn.getwininfo(box)[1].topline)
     t.ok(vim.fn.getwininfo(log)[1].botline <= top, 'the log shows none of the box')
+    -- rows past a short conversation stay blank, as in a terminal, not Neovim's `~`
+    for _, w in ipairs({ box, log }) do t.ok(vim.wo[w].fillchars:find('eob: ') ~= nil, vim.wo[w].fillchars) end
     feed('<C-w>k')
     t.eq(log, api.nvim_get_current_win())
     feed('<C-w>j')

@@ -316,6 +316,8 @@ function Session:setup_window(win)
   wo.number, wo.relativenumber, wo.signcolumn, wo.foldcolumn = false, false, 'no', '0'
   wo.list, wo.spell, wo.wrap, wo.statuscolumn = false, false, true, ''
   wo.scrolloff = 0 -- would pull the view away from the bottom when the cursor is high up
+  -- rows past a short conversation stay blank, as in a terminal
+  if not wo.fillchars:find('eob:') then wo.fillchars = (wo.fillchars == '' and '' or wo.fillchars .. ',') .. 'eob: ' end
   -- Neovim's own status line names the buffer: the session's name and where it runs instead
   -- (status line plugins have theirs, and the conversation's window has only its rule)
   if vim.go.statusline == api.nvim_get_option_info2('statusline', {}).default and win ~= self.log_win then
