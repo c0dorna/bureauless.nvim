@@ -5,7 +5,9 @@ local ID = { 'aaaaaaaa-0000-4000-8000-000000000001', 'bbbbbbbb-0000-4000-8000-00
   'cccccccc-0000-4000-8000-000000000003', 'dddddddd-0000-4000-8000-000000000004',
   'eeeeeeee-0000-4000-8000-000000000005' }
 
-local function user(content, meta) return { type = 'user', isMeta = meta, message = { content = content } } end
+local function user(content, meta, at)
+  return { type = 'user', isMeta = meta, message = { content = content }, timestamp = at }
+end
 
 --- A config folder with conversations for the current folder, the first the newest. The last has
 --- neither a prompt nor a message, so Claude's picker leaves it out.
@@ -21,12 +23,20 @@ local function setup()
     { { type = 'attachment', uuid = 'u1' }, { type = 'custom-title', customTitle = 'named, no prompt' } },
     { { type = 'custom-title', customTitle = 'empty' } },
   }
+  -- the last prompt typed, then only tool results after it
+  table.insert(lines[1], 2, user('second', nil, '2026-12-29T12:00:00.000Z'))
+  table.insert(lines[1], 3, user({ { type = 'tool_result', content = 'x' } }, nil, '2026-12-29T13:00:00.000Z'))
   for i, id in ipairs(ID) do
     local path = vim.fs.joinpath(dir, id .. '.jsonl')
     vim.fn.writefile(vim.tbl_map(vim.json.encode, lines[i]), path)
     vim.uv.fs_utime(path, 1000 - i, 1000 - i)
   end
   vim.fn.writefile({}, vim.fs.joinpath(dir, 'not-a-session.txt'))
+  -- started by a program through the SDK: Claude's picker leaves it out
+  local sdk = vim.fs.joinpath(dir, 'ffffffff-0000-4000-8000-000000000006.jsonl')
+  vim.fn.writefile(vim.tbl_map(vim.json.encode, { vim.tbl_extend('force', user('review'), { entrypoint = 'sdk-py' }) }),
+    sdk)
+  vim.uv.fs_utime(sdk, 2000, 2000)
   require('bureauless.config').setup({ env = { CLAUDE_CONFIG_DIR = root } })
 end
 
@@ -89,5 +99,18 @@ return {
     t.eq({}, { moved('some other text') })
     t.eq({}, { moved('cd ' .. dir:gsub(' ', '\\ ') .. ' && claude --resume --dangerously-skip-permissions') },
       'only a conversation id')
+  end,
+  ['the last prompt typed is when a conversation was last used; without one, its last change'] = function(t)
+    setup()
+    local list = resume.list()
+    t.eq(os.time({ year = 2026, month = 12, day = 29, hour = 12, isdst = false }) + resume.utc_offset(), list[1].used)
+    t.eq(1000 - 2, list[2].used)
+  end,
+  ['a time reads as a date and how long ago it was'] = function(t)
+    local now = os.time({ year = 2026, month = 12, day = 29, hour = 15 })
+    t.eq(os.date('%Y-%m-%d %H:%M', now - 30) .. ' · now', resume.when(now - 30, now))
+    t.eq(os.date('%Y-%m-%d %H:%M', now - 300) .. ' · 5m ago', resume.when(now - 300, now))
+    t.eq(os.date('%Y-%m-%d %H:%M', now - 7200) .. ' · 2h ago', resume.when(now - 7200, now))
+    t.eq(os.date('%Y-%m-%d %H:%M', now - 3 * 86400) .. ' · 3d ago', resume.when(now - 3 * 86400, now))
   end,
 }

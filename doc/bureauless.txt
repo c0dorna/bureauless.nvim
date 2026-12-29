@@ -60,8 +60,11 @@ no text prompt yet, and otherwise for a new session in the current window.
                         command is typed (also `--resume`), the completion
                         menu lists the ids, newest first, with each name
                         beside it in its `/color` (`BureaulessColorRed`,
-                        ...) and the selected one marked. <Tab> picks; the
-                        start of an id or a part of a name narrows it.
+                        ...), when a prompt was last typed in it, and the
+                        selected one marked. <Tab> picks; the start of an
+                        id or a part of a name narrows it. Like Claude's
+                        picker, it lists only this folder's conversations,
+                        without those programs started through the SDK.
 
 :BL /continue [flags]   Start with `--continue`, the last conversation.
 

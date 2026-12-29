@@ -9,7 +9,9 @@ local HEAD, TAIL = 64 * 1024, 256 * 1024
 local function dir()
   local root = require('bureauless.config').options.env.CLAUDE_CONFIG_DIR or vim.env.CLAUDE_CONFIG_DIR
     or vim.fs.joinpath(vim.uv.os_homedir(), '.claude')
-  return vim.fs.joinpath(root, 'projects', (vim.fn.getcwd():gsub('[^%w]', '-')))
+  -- Claude names the folder after the real path, links resolved
+  local cwd = vim.uv.fs_realpath(vim.fn.getcwd()) or vim.fn.getcwd()
+  return vim.fs.joinpath(root, 'projects', (cwd:gsub('[^%w]', '-')))
 end
 
 --- Records of `chunk` (one JSON object per line) that contain `key`; a line cut at either
@@ -32,9 +34,42 @@ local function first_prompt(head)
   end):find(function(p) return p ~= '' end)
 end
 
+--- Seconds between UTC and local time, for the times Claude writes in UTC.
+function M.utc_offset()
+  local now = os.time()
+  return os.time(os.date('*t', now)) - os.time(os.date('!*t', now))
+end
+
+--- An ISO time Claude wrote ("2026-12-29T12:00:00.000Z") in seconds since the epoch.
+local function epoch(iso)
+  local y, mo, d, h, mi, sec = (iso or ''):match('^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)')
+  if not y then return nil end
+  return os.time({ year = y, month = mo, day = d, hour = h, min = mi, sec = sec, isdst = false }) + M.utc_offset()
+end
+
+--- When the user last typed a prompt among `chunk`'s records (not a tool's result, nor Claude's own).
+local function last_prompt(chunk)
+  local at
+  for rec in records(chunk, '"user"') do
+    local c = not rec.isMeta and rec.type == 'user' and type(rec.message) == 'table' and rec.message.content
+    if type(c) == 'table' then c = vim.iter(c):find(function(b) return b.type == 'text' end) end
+    at = c and epoch(rec.timestamp) or at
+  end
+  return at
+end
+
+--- `time` as a date and how long before `now` it was: "2026-12-29 14:03 · 2h ago".
+function M.when(time, now)
+  local ago = math.max(0, (now or os.time()) - time)
+  local rel = ago < 60 and 'now' or ago < 3600 and ('%dm ago'):format(ago / 60)
+    or ago < 86400 and ('%dh ago'):format(ago / 3600) or ('%dd ago'):format(ago / 86400)
+  return os.date('%Y-%m-%d %H:%M', time) .. ' · ' .. rel
+end
+
 --- How the picker names a conversation: the name given to it, else the last title Claude gave it,
---- else its first prompt. Nil for one the picker leaves out: no prompt, and no message under a name.
---- Also the color `/color` gave it last, if any.
+--- else its first prompt. Nil for one the picker leaves out: no prompt, no message under a name,
+--- or started by a program through the SDK. Also the color `/color` gave it last, if any, and
+--- when a prompt was last typed in it.
 local function title(path, size)
   local fd = io.open(path, 'rb')
   if not fd then return nil end
@@ -42,15 +77,17 @@ local function title(path, size)
   fd:seek('set', math.max(0, size - TAIL))
   local tail = fd:read('*a') or ''
   fd:close()
+  local started = records(head, '"entrypoint"'):find(function(rec) return type(rec.entrypoint) == 'string' end)
+  if started and started.entrypoint:find('^sdk') then return nil end
   local prompt, name, ai, color = first_prompt(head), nil, nil, nil
   for rec in records(tail, 'Title"') do name, ai = rec.customTitle or name, rec.aiTitle or ai end
   for rec in records(tail, '"agentColor"') do color = type(rec.agentColor) == 'string' and rec.agentColor or color end
   if prompt or size > HEAD or name and head:find('"uuid"', 1, true) then
-    return name or ai or prompt or vim.fs.basename(path):sub(1, -7), color
+    return name or ai or prompt or vim.fs.basename(path):sub(1, -7), color, last_prompt(tail)
   end
 end
 
---- @return { id: string, title: string, color: string? }[]
+--- @return { id: string, title: string, color: string?, used: integer }[]
 function M.list()
   local d, out = dir(), {}
   for file, kind in vim.fs.dir(d) do
@@ -60,8 +97,8 @@ function M.list()
   end
   table.sort(out, function(a, b) return a.at.sec > b.at.sec or a.at.sec == b.at.sec and a.at.nsec > b.at.nsec end)
   return vim.iter(out):map(function(s)
-    local t, color = title(s.path, s.size)
-    return t and { id = s.id, title = t, color = color } or nil
+    local t, color, used = title(s.path, s.size)
+    return t and { id = s.id, title = t, color = color, used = used or s.at.sec } or nil
   end):totable()
 end
 

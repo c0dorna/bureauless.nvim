@@ -34,9 +34,15 @@ function M.update()
   list = list or resume.list()
   local by_id = {}
   for _, s in ipairs(list) do by_id[s.id] = s end
-  local lines, width = {}, 1
+  -- each name, then when a prompt was last typed in it, in a column of their own
+  local lines, width, names = {}, 1, 0
+  for _, id in ipairs(info.matches or {}) do
+    names = math.max(names, vim.fn.strdisplaywidth((by_id[id] or {}).title or ''))
+  end
   for i, id in ipairs(info.matches or {}) do
-    lines[i] = ' ' .. (by_id[id] or { title = '' }).title .. ' '
+    local s = by_id[id] or { title = '' }
+    lines[i] = ' ' .. s.title .. (' '):rep(names - vim.fn.strdisplaywidth(s.title))
+      .. (s.used and '  ' .. resume.when(s.used) or '') .. ' '
     width = math.max(width, vim.fn.strdisplaywidth(lines[i]))
   end
   if #lines == 0 then return close() end
@@ -47,12 +53,17 @@ function M.update()
   for i, id in ipairs(info.matches) do
     local s = by_id[id] or {}
     local current = info.selected == i - 1 or info.selected < 0 and (id == typed or s.title == typed)
+    -- the menu's colors first, the name's own over them
     api.nvim_buf_set_extmark(buf, ns, i - 1, 0,
-      { end_row = i, hl_eol = true, hl_group = current and 'PmenuSel' or 'Pmenu' })
+      { end_row = i, hl_eol = true, priority = 100, hl_group = current and 'PmenuSel' or 'Pmenu' })
+    local title = 1 + #(s.title or '')
+    if s.used then
+      api.nvim_buf_set_extmark(buf, ns, i - 1, title,
+        { end_col = #lines[i], priority = 150, hl_group = current and 'PmenuExtraSel' or 'PmenuExtra' })
+    end
     if s.color and COLORS[s.color] then
       api.nvim_set_hl(0, group(s.color), { fg = COLORS[s.color], default = true })
-      api.nvim_buf_set_extmark(buf, ns, i - 1, 1,
-        { end_col = #lines[i] - 1, priority = 200, hl_group = group(s.color) })
+      api.nvim_buf_set_extmark(buf, ns, i - 1, 1, { end_col = title, priority = 200, hl_group = group(s.color) })
     end
   end
   local col = pos.col + pos.width + (pos.scrollbar and 1 or 0)

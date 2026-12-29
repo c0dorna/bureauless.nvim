@@ -19,7 +19,9 @@ local function start()
     vim.fn.mkdir(dir, 'p')
     local names, colors = { 'Fix the parser', 'Tidy the panes' }, { 'purple' }
     for i, id in ipairs(ids) do
-      local recs = { { type = 'user', message = { content = 'hi' } }, { type = 'custom-title', customTitle = names[i] } }
+      local at = os.date('!%Y-%m-%dT%H:%M:%S.000Z', os.time() - i * 7200)
+      local recs = { { type = 'user', message = { content = 'hi' }, timestamp = at },
+        { type = 'custom-title', customTitle = names[i] } }
       if colors[i] then recs[#recs + 1] = { type = 'agent-color', agentColor = colors[i] } end
       local path = vim.fs.joinpath(dir, id .. '.jsonl')
       vim.fn.writefile(vim.tbl_map(vim.json.encode, recs), path)
@@ -38,7 +40,10 @@ local NAMES = [[
     if vim.api.nvim_win_get_config(win).relative ~= '' then
       local buf = vim.api.nvim_win_get_buf(win)
       local groups = {}
-      for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })) do
+      -- by priority: the last one is drawn over the others
+      local marks = vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })
+      table.sort(marks, function(a, b) return (a[4].priority or 4096) < (b[4].priority or 4096) end)
+      for _, m in ipairs(marks) do
         groups[m[2] + 1] = (groups[m[2] + 1] or '') .. m[4].hl_group .. ' '
       end
       return { lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false), groups = groups,
@@ -56,9 +61,11 @@ return {
       local got = e.lua(NAMES)
       t.ok(got ~= vim.NIL, 'no names beside the menu')
       t.eq(ID, got.pum)
-      t.eq({ ' Fix the parser ', ' Tidy the panes ' }, got.lines)
-      t.eq('Pmenu BureaulessColorPurple ', got.groups[1])
-      t.eq('Pmenu ', got.groups[2])
+      local when = e.lua('local r = require("bureauless.resume"); return { r.when(os.time() - 7200), '
+        .. 'r.when(os.time() - 14400) }')
+      t.eq({ ' Fix the parser  ' .. when[1] .. ' ', ' Tidy the panes  ' .. when[2] .. ' ' }, got.lines)
+      t.eq('Pmenu PmenuExtra BureaulessColorPurple ', got.groups[1], 'the color is drawn over the menu')
+      t.eq('Pmenu PmenuExtra ', got.groups[2])
       e.keys('<Tab>', 300) -- the menu is open already: the first id
       got = e.lua(NAMES)
       t.eq('BL /resume ' .. ID[1], e.lua('return vim.fn.getcmdline()'))
