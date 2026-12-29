@@ -216,6 +216,21 @@ function M.attach(s, win)
       end)
     end,
   })
+  -- Another buffer in the box (`:enew`, a new session) takes the place of the pair: the log
+  -- goes with it, rather than staying behind as a window of its own.
+  api.nvim_create_autocmd('BufWinEnter', {
+    group = group, callback = function()
+      local cur = api.nvim_get_current_win()
+      if s.splitting or cur ~= s.box_win or api.nvim_win_get_buf(cur) == s.buf then return end
+      local log = s.log_win
+      s.box_win, s.log_win = nil, nil
+      if valid(log) and api.nvim_win_get_buf(log) == s.buf and #api.nvim_tabpage_list_wins(0) > 1 then
+        if not pcall(api.nvim_win_close, log, false) then
+          vim.schedule(function() if valid(log) then pcall(api.nvim_win_close, log, false) end end)
+        end
+      end
+    end,
+  })
   -- nested: entering the other window is seen by WinEnter handlers (focus marks, status lines)
   api.nvim_create_autocmd('CursorMoved', {
     group = group, buffer = s.buf, nested = true, callback = function() M.cross(s) end,
@@ -234,6 +249,14 @@ function M.attach(s, win)
       end)
     end,
   })
+end
+
+--- The session shown again in `win` after another buffer took its pair's place: a pair again.
+function M.show(s, win)
+  if not sessions[s.buf] or s.splitting or s.destroyed or M.active(s) then return end
+  if valid(s.box_win) and api.nvim_win_get_buf(s.box_win) == s.buf then return end
+  s.box_win = win
+  split(s)
 end
 
 --- Whether `win` sits in a row (side by side with its neighbours) in the layout.

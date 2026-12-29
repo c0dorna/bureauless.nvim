@@ -2006,7 +2006,12 @@ function Session:attach()
   })
   api.nvim_create_autocmd('BufWinEnter', {
     group = self.augroup, buffer = self.buf,
-    callback = function() self:setup_window(api.nvim_get_current_win()); self:resize() end,
+    callback = function()
+      local win = api.nvim_get_current_win()
+      self:setup_window(win)
+      panes.show(self, win)
+      self:resize()
+    end,
   })
   api.nvim_create_autocmd('WinScrolled', {
     group = self.augroup, callback = function()
