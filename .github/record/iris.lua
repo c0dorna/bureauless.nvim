@@ -28,8 +28,3 @@ require('iris').setup({
   },
   groups = { bureauless_focus = { 'BureaulessFocus', 'BureaulessFocusLog' } },
 })
-
--- the session defines its frame's highlights when it opens: Iris reads them again then
-vim.api.nvim_create_autocmd('FileType', { pattern = 'bureauless', callback = function()
-  vim.defer_fn(function() require('iris').refresh() end, 500)
-end })

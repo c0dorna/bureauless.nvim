@@ -29,12 +29,8 @@ s.press('Escape', 0.3)
 s.cap(':BL /resume', "Claude's own picker"); s.keys(':'); s.type('BL /resume', 0.05); s.press('Enter', 0.3)
 s.wait_for('⌕'); s.pause(2)
 s.cap('<C-a>', 'Every folder')
-for _ in range(5):  # right after it opens, the picker may still ignore keys
-    s.press('C-a', 0.8)
-    if 'only show current' in s.run('capture-pane', '-p', '-t', 'd'):
-        break
-s.pause(1)
+s.press('C-a', 0.3); s.wait_for('ctrl+a to only show current'); s.pause(1)
 s.cap('i', 'A type key starts the search'); s.press('i', 0.3); s.type('tidy', 0.1); s.pause(1)
-s.cap('<CR> <CR>', 'From another folder: resumed here, in its folder'); s.press('Enter', 1); s.press('Enter', 0.3)
+s.cap('<CR>', 'From another folder: resumed here, in its folder'); s.press('Enter', 0.3)
 s.wait_for('Bureauless @ ~/projects/notes', 30); s.pause(2.5)
 s.finish()
