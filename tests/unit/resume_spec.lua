@@ -77,4 +77,17 @@ return {
     bl.open = real
     t.eq({ { '--resume', ID[2] }, { '--resume', ID[1] }, { '--resume' }, { '--resume', '--model', 'haiku' } }, got)
   end,
+  ['the command Claude gives for another directory reads back as directory and id'] = function(t)
+    local moved = require('bureauless.session').moved_session
+    local dir = vim.fn.tempname() .. "/it's here"
+    vim.fn.mkdir(dir, 'p')
+    local id = ID[1]
+    t.eq({ dir, id }, { moved(' cd ' .. dir:gsub(' ', '\\ ') .. ' && claude --resume ' .. id) })
+    t.eq({ dir, id }, { moved("cd '" .. dir:gsub("'", "'\\''") .. "' && claude --resume " .. id .. '  ') })
+    t.eq({ dir, id }, { moved('cd "' .. dir .. '" && claude --resume ' .. id) })
+    t.eq({}, { moved('cd /no/such/dir && claude --resume ' .. id) }, 'only a directory that exists')
+    t.eq({}, { moved('some other text') })
+    t.eq({}, { moved('cd ' .. dir:gsub(' ', '\\ ') .. ' && claude --resume --dangerously-skip-permissions') },
+      'only a conversation id')
+  end,
 }

@@ -88,7 +88,9 @@ There are only Neovim's own modes. Normal mode moves around, insert mode talks t
 | Question, permission prompt, menu | The same; nothing is picked by accident | Arrow keys, `j` and `k` pick an option, `<CR>` confirms (or checks it, where several can be picked); nothing is typed until a type key asks for it |
 | ...with a text field in focus | The same, and the field can be edited like any text | Types into the field; `<Up>` and `<Down>` at its edges go to the other options, `<Esc>` and `<C-c>` go back to picking |
 
-The buffer is named after the session, `Bureauless | <session name>`, so the statusline shows it.
+The buffer is named after the session, `Bureauless | <session name>`. The status line shows the session's name on the left and `Bureauless @ <directory>` on the right: Neovim's own, and vim-airline's in place of the file name and type. For any other status line, `b:bureauless_name` and `b:bureauless_place` hold the same two parts.
+
+Each session runs in Neovim's current directory when it starts. A conversation from another directory, picked in `/resume` after ctrl+a shows every project, resumes in the same window, in its own directory: Claude would exit and ask for `cd <directory> && claude --resume <id>`, and the session runs that for you, without copying it or changing Neovim's own directory.
 
 A new session starts in insert mode in the prompt box, ready for typing. When a dialog opens while you are in normal mode in Claude's window, you go to insert mode, where it takes keys, and back to normal mode when it closes (`auto_insert = false` turns both off). Dialogs you open yourself, like a `/` command's panel or the picker of `:BL /resume`, take keys at once. Ones Claude opens by itself, such as permission prompts, ignore keys for a second, so a key meant for normal mode cannot answer them; `:` still opens the command line. In insert mode, a dialog that opens or closes leaves you there.
 

@@ -77,6 +77,24 @@ Session.__index = Session
 
 local M = { by_buf = {} }
 
+--- The directory and conversation id in `cd <dir> && claude --resume <id>`, the command Claude
+--- gives for a conversation from another directory, if `text` is that and the directory exists.
+local function moved_session(text)
+  local dir, id = text:match('^%s*cd%s+(.-)%s*&&%s*claude%s*%-%-resume%s*([%w-]+)%s*$')
+  -- only a conversation id: screen text must not slip a flag in
+  if not (dir and id:find('^%x+%-%x+%-%x+%-%x+%-%x+$')) then return nil end
+  if dir:find("^'.*'$") then
+    dir = dir:sub(2, -2):gsub("'\\''", "'")
+  elseif dir:find('^".*"$') then
+    dir = dir:sub(2, -2):gsub('\\(.)', '%1')
+  else
+    dir = dir:gsub('\\(.)', '%1')
+  end
+  if vim.fn.isdirectory(dir) == 0 then return nil end
+  return dir, id
+end
+M.moved_session = moved_session
+
 -- Pastes from the terminal (<C-S-v>, a middle click) arrive through vim.paste: note them for
 -- the session whose buffer takes them. Wrapped once, whatever the reloads. A paste that
 -- landed in the prompt has its sync waiting; one that did not (the read-only conversation)
@@ -92,7 +110,7 @@ vim.paste = function(lines, phase)
   return vim._bureauless_paste(lines, phase)
 end
 
-local hide_cursor -- defined further down
+local hide_cursor, airline -- defined further down
 
 local function termcodes(s) return api.nvim_replace_termcodes(s, true, false, true) end
 
@@ -105,7 +123,8 @@ end
 -- Session lifecycle ---------------------------------------------------------------
 
 --- @param prev integer? buffer to go back to when the session is closed (default: the one shown now)
-function M.open(args, prev)
+--- @param cwd string? directory Claude runs in (default: Neovim's)
+function M.open(args, prev, cwd)
   local err = vterm.check()
   if err then
     vim.notify('bureauless: ' .. err, vim.log.levels.ERROR)
@@ -117,7 +136,7 @@ function M.open(args, prev)
     opts = opts, hist_n = 0, hist = {}, hist_hl = {}, live = {}, name = '', pending_sb = {}, queue = {}, last_send = 0,
     fields = {}, saved = {}, typed = {}, undos = {}, dialog_typed = '', region_key = 'prompt',
     waiting = {}, shadow = '', claude_cur = 0, lkl = 0, dirty_edit = false, args = args,
-    sent = {}, extra_rows = 0,
+    sent = {}, extra_rows = 0, cwd = cwd or vim.fn.getcwd(),
   }, Session)
   -- A known session id lets `:BL /reload` reopen the same conversation.
   if vim.iter(args):any(function(a) return SESSION_FLAGS[a:match('^[^=]*')] end) then
@@ -148,6 +167,8 @@ function M.open(args, prev)
   api.nvim_win_set_buf(win, self.buf)
   self:setup_window(win)
   bo.filetype = 'bureauless'
+  self:show_status()
+  airline()
 
   local rows, cols = self:size(win)
   self.vt = vterm.new({
@@ -162,6 +183,7 @@ function M.open(args, prev)
       local ok, text = pcall(vim.base64.decode, b64)
       if not ok then return end
       text = text:gsub('\r\n', '\n'):gsub('[%z\1-\8\11-\31\127]', ''):gsub('\194[\128-\159]', '')
+      if moved_session(text) then return end -- the command for another directory: run here instead
       vim.schedule(function()
         if pcall(vim.fn.setreg, vim.fn.has('clipboard') == 1 and '+' or '"', text) then
           pcall(vim.notify, ('bureauless: Claude copied %d characters'):format(vim.fn.strchars(text)))
@@ -184,7 +206,7 @@ function M.open(args, prev)
   if opts.full_history then env.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = '1' end
   local cmd = vim.list_extend(vim.deepcopy(opts.cmd), args)
   local ok, chan = pcall(vim.fn.jobstart, cmd, {
-    pty = true, width = cols, height = rows, env = env,
+    pty = true, width = cols, height = rows, env = env, cwd = self.cwd,
     on_stdout = function(_, data)
       if self.destroyed then return end
       self:feed(table.concat(data, '\n'))
@@ -232,6 +254,7 @@ function Session:update_name()
   vim.schedule(function()
     if self.destroyed or not api.nvim_buf_is_valid(self.buf) then return end
     self:set_name(name == '' and 'Bureauless' or 'Bureauless | ' .. name)
+    self:show_status()
     if #api.nvim_list_uis() > 0 then vim.cmd.redrawstatus() end -- crashes without a screen
   end)
 end
@@ -292,6 +315,11 @@ function Session:setup_window(win)
   wo.number, wo.relativenumber, wo.signcolumn, wo.foldcolumn = false, false, 'no', '0'
   wo.list, wo.spell, wo.wrap, wo.statuscolumn = false, false, true, ''
   wo.scrolloff = 0 -- would pull the view away from the bottom when the cursor is high up
+  -- Neovim's own status line names the buffer: the session's name and where it runs instead
+  -- (status line plugins have theirs, and the conversation's window has only its rule)
+  if vim.go.statusline == api.nvim_get_option_info2('statusline', {}).default and win ~= self.log_win then
+    wo.statusline = ' %{get(b:, "bureauless_name", "")}%= %{get(b:, "bureauless_place", "")} '
+  end
 end
 
 --- Top line that puts the end of the buffer on the last row of the window.
@@ -327,6 +355,7 @@ function Session:on_exit(code)
   if not api.nvim_buf_is_valid(self.buf) then return end
   vim.b[self.buf].bureauless_job_pid = nil
   self:flush()
+  if self:follow_move() then return end
   if code == 0 and self.ready and self:show_background() then return end
   if code == 0 and self.opts.close_on_exit and self.ready then return self:close() end
   self.rendering = true
@@ -368,6 +397,21 @@ end
 --- Arguments that start Claude on this session's current conversation: the one it
 --- runs now (Claude records it per process, and it changes on /resume), else the id
 --- it was started with. Without a saved conversation, the original arguments.
+--- `args` without those that pick a conversation.
+local function fresh_args(a)
+  local out, i = {}, 1
+  while i <= #a do
+    if SESSION_FLAGS[a[i]] then
+      -- drop the flag and its value, if it has one
+      if a[i] ~= '-c' and a[i] ~= '--continue' and a[i + 1] and not a[i + 1]:find('^%-') then i = i + 1 end
+    elseif not SESSION_FLAGS[a[i]:match('^[^=]*')] then
+      out[#out + 1] = a[i]
+    end
+    i = i + 1
+  end
+  return out
+end
+
 function Session:resume_args()
   local id = self.session_id
   local dir = self.opts.env.CLAUDE_CONFIG_DIR or vim.env.CLAUDE_CONFIG_DIR or (vim.env.HOME .. '/.claude')
@@ -378,17 +422,76 @@ function Session:resume_args()
   if not id or #vim.fn.glob(vim.fn.fnameescape(dir) .. '/projects/*/' .. id .. '.jsonl', false, true) == 0 then
     return self.args
   end
-  local out, i, a = {}, 1, self.args
-  while i <= #a do
-    if SESSION_FLAGS[a[i]] then
-      -- drop the flag and its value, if it has one
-      if a[i] ~= '-c' and a[i] ~= '--continue' and a[i + 1] and not a[i + 1]:find('^%-') then i = i + 1 end
-    elseif not SESSION_FLAGS[a[i]:match('^[^=]*')] then
-      out[#out + 1] = a[i]
-    end
-    i = i + 1
+  return vim.list_extend(fresh_args(self.args), { '--resume', id })
+end
+
+--- After a conversation from another directory is picked in `/resume`, Claude exits and prints
+--- the command that resumes it there. The session runs it instead, in the same window.
+--- Returns true when it does.
+function Session:follow_move()
+  local rows = {}
+  for r = 0, self.vt.rows - 1 do rows[#rows + 1] = self.vt:row(r).text end
+  local text = table.concat(rows, '\n')
+  if not text:find('session is from a different directory', 1, true) then return false end
+  -- the command may be wrapped over several rows
+  local dir, id = moved_session((text:match('To resume, run:(.*)') or ''):gsub('%(Command.*', ''):gsub('\n', ''))
+  -- and only one that is saved: the text alone does not start anything
+  local home = self.opts.env.CLAUDE_CONFIG_DIR or vim.env.CLAUDE_CONFIG_DIR or (vim.env.HOME .. '/.claude')
+  if not dir or #vim.fn.glob(vim.fn.fnameescape(home) .. '/projects/*/' .. id .. '.jsonl', false, true) == 0 then
+    return false
   end
-  return vim.list_extend(out, { '--resume', id })
+  local win = self:win()
+  M.reopen({ buf = self.buf, win = win, prev = self.prev, cwd = dir,
+    args = vim.list_extend(fresh_args(self.args), { '--resume', id }) })
+  return true
+end
+
+--- Starts a session in the window of an old one, which goes first so the new one can take
+--- its name. `t`: { buf, win, args, prev, cwd }.
+function M.reopen(t)
+  local old = M.by_buf[t.buf]
+  if old then old:destroy() end
+  if not (t.win and api.nvim_win_is_valid(t.win)) then return pcall(api.nvim_buf_delete, t.buf, { force = true }) end
+  api.nvim_win_call(t.win, function()
+    local tmp = api.nvim_create_buf(false, true)
+    vim.bo[tmp].bufhidden = 'wipe'
+    api.nvim_win_set_buf(t.win, tmp)
+    pcall(api.nvim_buf_delete, t.buf, { force = true })
+    M.open(t.args, t.prev, t.cwd)
+  end)
+end
+
+--- What the status line shows for a session: its name, and where it runs.
+function M.status(self)
+  return { left = self.name ~= '' and self.name or 'Claude Code',
+    right = 'Bureauless @ ' .. vim.fn.fnamemodify(self.cwd, ':~') }
+end
+
+--- Keeps the status line's parts in buffer variables, `b:bureauless_name` and
+--- `b:bureauless_place`, for any status line to show.
+function Session:show_status()
+  local st = M.status(self)
+  vim.b[self.buf].bureauless_name, vim.b[self.buf].bureauless_place = st.left, st.right
+end
+
+--- vim-airline builds its sections anew for each window it draws: in a session's, the name
+--- goes on the left and where it runs on the right, in place of the buffer and file type.
+function M.airline_sections(_, ctx)
+  if M.by_buf[ctx.bufnr] then
+    local win = vim.fn.win_getid(ctx.winnr)
+    vim.w[win].airline_section_c = '%{get(b:, "bureauless_name", "")}'
+    vim.w[win].airline_section_x = '%{get(b:, "bureauless_place", "")}'
+  end
+  return 0
+end
+
+-- Once, whatever the reloads: airline keeps what it is given.
+airline = function()
+  if vim.g.bureauless_airline or not vim.g.loaded_airline then return end
+  vim.g.bureauless_airline = true
+  local function sections(b, c) return require('bureauless.session').airline_sections(b, c) end
+  vim.fn['airline#add_statusline_funcref'](sections)
+  vim.fn['airline#add_inactive_statusline_funcref'](sections)
 end
 
 --- Ends Claude and removes the buffer. Windows that showed it go back to the buffer from

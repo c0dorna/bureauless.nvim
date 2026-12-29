@@ -23,31 +23,17 @@ end
 --- loaded, in the same window and on the same conversation (`claude --resume`).
 --- Meant for working on the plugin itself.
 function M.reload()
-  local api = vim.api
   local opts = require('bureauless.config').options
   local todo = {}
   for buf, s in pairs(require('bureauless.session').by_buf) do
-    todo[#todo + 1] = { buf = buf, win = s:win(), args = s:resume_args(), prev = s.prev }
+    todo[#todo + 1] = { buf = buf, win = s:win(), args = s:resume_args(), prev = s.prev, cwd = s.cwd }
     s:destroy()
   end
   for name in pairs(package.loaded) do
     if name:find('^bureauless') then package.loaded[name] = nil end
   end
   require('bureauless.config').setup(opts)
-  for _, t in ipairs(todo) do
-    if t.win and api.nvim_win_is_valid(t.win) then
-      api.nvim_win_call(t.win, function()
-        -- The old buffer goes first, so the new one can take its name.
-        local tmp = api.nvim_create_buf(false, true)
-        vim.bo[tmp].bufhidden = 'wipe'
-        api.nvim_win_set_buf(t.win, tmp)
-        pcall(api.nvim_buf_delete, t.buf, { force = true })
-        require('bureauless.session').open(t.args, t.prev)
-      end)
-    else
-      pcall(api.nvim_buf_delete, t.buf, { force = true })
-    end
-  end
+  for _, t in ipairs(todo) do require('bureauless.session').reopen(t) end
 end
 
 --- Writes a debug report of the session in the given buffer (default: current, or the only one)
