@@ -225,7 +225,7 @@ Each session buffer has `vim.b.bureauless_job_pid`, the pid of the `claude` proc
 
 ## Working on the plugin
 
-`:BL /reload` reloads the plugin's Lua code and restarts every open session on it, in the same window and on the same conversation (`claude --resume`). A reply in progress is cut off.
+`:BL /reload` reloads the plugin's Lua code and restarts every open session on it, in the same window, on the same conversation (`claude --resume`) and with the prompt typed so far. A reply in progress is cut off.
 
 ## Reporting a bug
 

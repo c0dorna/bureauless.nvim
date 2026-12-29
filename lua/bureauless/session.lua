@@ -453,8 +453,14 @@ function Session:follow_move()
   return true
 end
 
+--- The prompt typed so far, even while a dialog hides the prompt box.
+function Session:draft()
+  if self.region_key == 'prompt' then return self.shadow end
+  return (self.saved.prompt or {})[1] or ''
+end
+
 --- Starts a session in the window of an old one, which goes first so the new one can take
---- its name. `t`: { buf, win, args, prev, cwd }.
+--- its name. `t`: { buf, win, args, prev, cwd, draft }; the draft is typed into its prompt.
 function M.reopen(t)
   local old = M.by_buf[t.buf]
   if old then old:destroy() end
@@ -464,7 +470,8 @@ function M.reopen(t)
     vim.bo[tmp].bufhidden = 'wipe'
     api.nvim_win_set_buf(t.win, tmp)
     pcall(api.nvim_buf_delete, t.buf, { force = true })
-    M.open(t.args, t.prev, t.cwd)
+    local new = M.open(t.args, t.prev, t.cwd)
+    if new and (t.draft or '') ~= '' then new.restore = t.draft end
   end)
 end
 
@@ -1326,6 +1333,11 @@ end
 
 --- The prompt box shows for the first time: a new session is for typing at once.
 function Session:started()
+  if self.restore then -- the prompt the session this one replaces had
+    local draft = self.restore
+    self.restore = nil
+    self:send(input.plan('', 0, draft, input.len(draft)))
+  end
   if not self.opts.auto_insert then return end
   vim.schedule(function()
     if self.region and self:win() == api.nvim_get_current_win() and api.nvim_get_mode().mode == 'n' then

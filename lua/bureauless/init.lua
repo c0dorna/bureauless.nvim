@@ -26,7 +26,8 @@ function M.reload()
   local opts = require('bureauless.config').options
   local todo = {}
   for buf, s in pairs(require('bureauless.session').by_buf) do
-    todo[#todo + 1] = { buf = buf, win = s:win(), args = s:resume_args(), prev = s.prev, cwd = s.cwd }
+    todo[#todo + 1] = { buf = buf, win = s:win(), args = s:resume_args(), prev = s.prev, cwd = s.cwd,
+      draft = s:draft() }
     s:destroy()
   end
   for name in pairs(package.loaded) do
