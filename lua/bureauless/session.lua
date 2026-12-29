@@ -729,8 +729,8 @@ function Session:field_place(reg, texts, live_row)
   end
 end
 
---- Dims what is not being worked on in a question: all but the free text option while typing
---- into it, or else the text such an option holds.
+--- Dims what is not being worked on in a question: the other options while typing into its free
+--- text option, or else the text such an option holds.
 function Session:dim(texts, live_row)
   api.nvim_buf_clear_namespace(self.buf, ns_dim, self.hist_n, -1)
   if not self.dialog then return end
@@ -747,8 +747,14 @@ function Session:dim(texts, live_row)
   end
   local top = input.dialog_rule(texts, cols)
   if not top then return end
-  if region and region.field then
-    for r = top, #texts - 1 do mark(r, 0) end
+  if region and region.field then -- the other options, not the question or the tabs above it
+    for r = top, #texts - 1 do
+      local head = (texts[r + 1]:gsub('^%s*❯', ' ', 1)):match('^%s*%d+%.%s')
+      if head then
+        local first, last = input.option_rows(texts, head:match('%d+'), #head, r)
+        for q = first, last do mark(q, 0) end
+      end
+    end
     return
   end
   local id = input.dialog_id(texts, cols)

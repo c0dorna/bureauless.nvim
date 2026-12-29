@@ -939,7 +939,8 @@ return {
     local snap = '<Cmd>lua local s, ns = _G.bl_session, vim.api.nvim_get_namespaces()["bureauless.dim"]; '
       .. 'local d = {}; for _, m in ipairs(vim.api.nvim_buf_get_extmarks(s.buf, ns or -1, 0, -1, {})) do '
       .. 'd[m[2]] = true end; _G.snaps[#_G.snaps + 1] = { dim = d, region = s.region and s.region.field '
-      .. 'and s.region.start, row = s.hist_n + (s.selected or 0) }<CR>'
+      .. 'and s.region.start, row = s.hist_n + (s.selected or 0), '
+      .. 'ask = vim.fn.match(vim.api.nvim_buf_get_lines(s.buf, 0, -1, false), "Favourite stone") }<CR>'
     fake.on('ask with a cursor', { { tool = 'AskUserQuestion', input = { questions = { { question = 'Favourite stone?',
       header = 'Stone', multiSelect = false, options = { { label = 'Onyx', description = 'Black' },
         { label = 'Opal', description = 'Pale' } } } } } } })
@@ -965,7 +966,8 @@ return {
     local picking, typing = _G.snaps[1], _G.snaps[2]
     t.ok(picking.dim[picking.row] and not picking.region, 'the answer is dimmed while picking')
     t.ok(typing.region and not typing.dim[typing.region], 'the answer is not dimmed while typing')
-    t.ok(typing.dim[typing.region - 1], 'the rest of the question is dimmed while typing')
+    t.ok(typing.dim[typing.region - 1], 'the other options are dimmed while typing')
+    t.ok(typing.ask > 0 and not typing.dim[typing.ask], 'the question itself is not dimmed')
     session:send('\27', true)
     t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
     t.ok(vim.wait(3000, function() return session.shadow ~= '' end, 50), 'Claude kept no answer')

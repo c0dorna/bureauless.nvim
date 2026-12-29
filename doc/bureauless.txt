@@ -168,8 +168,9 @@ after moving off the option and back. <CR>, the second and `i` type there; the
 other type keys do what they do in normal mode from it (`a` after it, `A` at
 the end of its line, `c` waits for a motion). While picking on the option,
 `h l w b e W B E ^ $ f F t T ; ,` <Home> and <End> move that cursor; `j`, `k`
-and the other picking keys still pick. While typing into it the rest of the
-question is dimmed, and otherwise its text is (highlight `BureaulessDim`).
+and the other picking keys still pick. While typing into it the other options
+are dimmed (not the question or its tabs), and otherwise its text is
+(highlight `BureaulessDim`).
 A search (`/resume`) takes typing after a
 type key too, or `/` where the menu says "/ to search": <CR> confirms the
 selected entry. Leaving insert mode while typing (<Esc>, <C-c>, or a mapping
