@@ -255,7 +255,8 @@ function M.attach(s, win)
         for _, w in ipairs(api.nvim_tabpage_list_wins(0)) do
           -- a split moved before this one closes windows on the way
           if valid(w) and (api.nvim_win_get_buf(w) == s.buf or w == off and cut(s, w)) and w ~= s.box_win
-              and w ~= s.log_win and api.nvim_win_get_config(w).relative == '' then
+              and w ~= s.log_win and api.nvim_win_get_config(w).relative == ''
+              and valid(s.box_win) and api.nvim_win_get_tabpage(w) == api.nvim_win_get_tabpage(s.box_win) then
             M.resplit(s, w)
           end
         end
