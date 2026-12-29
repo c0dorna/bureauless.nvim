@@ -108,4 +108,23 @@ return {
     vim.fn.chdir(home)
     if not ok then error(err, 0) end
   end,
+  ['in the /resume picker one <CR> after a search resumes the conversation found'] = function(t)
+    for _, left in pairs(require('bureauless.session').by_buf) do left:close() end -- from the tests before
+    vim.cmd('silent! only')
+    local first = h.start(t, { '--name', 'pear-talk' })
+    fake.on('about pears', { { text = 'Pears noted' } })
+    feed('iabout pears<CR><Esc>')
+    t.ok(h.shows('Pears noted', 20000), h.screen())
+    vim.wait(1000)
+    first:close()
+    local s = require('bureauless').open({ '--resume' })
+    h.session = s
+    t.ok(h.shows('Resume session', 20000), h.screen())
+    vim.wait(1500)
+    s:set_dialog_insert(true)
+    for _, key in ipairs({ 'i', 'p', 'e', 'a', 'r' }) do s:dialog_send(key); vim.wait(150) end
+    t.ok(h.shows('pear-talk'), h.screen())
+    s:dialog_send('\r', true)
+    t.ok(h.shows('Pears noted', 10000), 'one <CR> did not resume it:' .. h.screen())
+  end,
 }

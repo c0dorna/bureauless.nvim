@@ -1474,6 +1474,12 @@ end
 --- own letter keys.
 function Session:pick_key(bytes)
   local type_key = #bytes == 1 and TYPE_KEYS:find(bytes, 1, true)
+  if self.search_typing and bytes == '\r' and (self.dialog_title or ''):find('Resume session', 1, true) then
+    -- in Claude's picker the first Enter only leaves the search; the entry found is what is meant
+    self.search_typing = false
+    vim.defer_fn(function() if not self.destroyed then self:send('\r', true) end end, 150)
+    return bytes
+  end
   if self.search_typing or self.vt.cursor_visible and not self:aside() then return bytes end
   if self.park and self.finding then return self:field_motion(self.finding .. bytes) end
   if bytes == 'j' or bytes == 'k' then return bytes == 'j' and KEY_DOWN or KEY_UP end
