@@ -1,9 +1,11 @@
 #!/bin/sh
-# Records scenes (all of them without arguments) into $BUILD (default ~/.cache/bureauless-record).
+# Records scenes (all of them without arguments) into $BUILD (default /tmp/bureauless-record-<uid>).
 # Needs tmux, rsvg-convert, ffmpeg, git and Claude Code.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
-export BUILD="${BUILD:-${XDG_CACHE_HOME:-$HOME/.cache}/bureauless-record}"
+# outside the home folder: Claude reads every CLAUDE.md above its folder, and the recordings must
+# not show the machine's own
+export BUILD="${BUILD:-/tmp/bureauless-record-$(id -u)}"
 # private: what is in it gets run (plugins) and published
 mkdir -p "$BUILD" && chmod 700 "$BUILD"
 [ -O "$BUILD" ] || { echo "$BUILD is not yours" >&2; exit 1; }

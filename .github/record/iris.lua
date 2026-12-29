@@ -4,9 +4,9 @@ require('iris').setup({
   fps = 30,
   pause_on_focus_lost = false,
   bindings = {
-    -- the window without the focus is dimmed, unless it is the session's other window
+    -- a window without the focus is dimmed, unless it is one of the session's
     {
-      when = function(s) return not s.focused and not (s.filetype == 'bureauless' and vim.bo.filetype == 'bureauless') end,
+      when = require('iris').when.all_of('unfocused', require('iris').when.not_('filetype:bureauless')),
       target = 'window',
       graph = n.brightness({ factor = 0.5, color = n.saturation({ factor = 0.5 }) }),
     },
@@ -28,3 +28,8 @@ require('iris').setup({
   },
   groups = { bureauless_focus = { 'BureaulessFocus', 'BureaulessFocusLog' } },
 })
+
+-- the session defines its frame's highlights when it opens: Iris reads them again then
+vim.api.nvim_create_autocmd('FileType', { pattern = 'bureauless', callback = function()
+  vim.defer_fn(function() require('iris').refresh() end, 500)
+end })

@@ -4,7 +4,7 @@
 # links each file by name on that branch, so a new version needs no README change.
 set -e
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-BUILD="${BUILD:-${XDG_CACHE_HOME:-$HOME/.cache}/bureauless-record}"
+BUILD="${BUILD:-/tmp/bureauless-record-$(id -u)}"
 [ -O "$BUILD" ] || { echo "$BUILD is not yours" >&2; exit 1; }
 tmp=$(mktemp -d)
 trap 'git -C "$root" worktree remove --force "$tmp" 2>/dev/null; git -C "$root" branch -D assets-publish -q 2>/dev/null; rm -rf "$tmp"' EXIT

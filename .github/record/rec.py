@@ -15,7 +15,7 @@ import time
 import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BUILD = os.environ.get('BUILD') or os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'bureauless-record')
+BUILD = os.environ.get('BUILD') or f'/tmp/bureauless-record-{os.getuid()}'
 
 FS, LH = 14, 18
 CW = FS * 0.6021
@@ -260,6 +260,12 @@ class Scene:
         """Until the prompt box shows, then a moment more."""
         self.wait_for('❯')
         self.pause(1)
+        # typing only once the session has put Neovim in insert mode in its prompt box
+        end = time.time() + 5
+        while time.time() < end and not self.expr('mode()').startswith('i'):
+            time.sleep(0.1)
+        if not self.expr('mode()').startswith('i'):
+            self.press('A', 0.4)
 
     # output -----------------------------------------------------------------------
     def still(self, name, caption=None):
