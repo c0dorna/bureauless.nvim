@@ -490,8 +490,18 @@ return {
     local lp, bp = api.nvim_win_get_position(session.log_win), api.nvim_win_get_position(session.box_win)
     t.eq(lp[2], bp[2], ':vsplit <file>: the pair was cut ' .. vim.inspect(vim.fn.winlayout()))
     t.eq(api.nvim_win_get_width(session.log_win), api.nvim_win_get_width(session.box_win), ':vsplit <file>: widths')
+    t.ok(vim.fn.getwininfo(opened)[1].wincol > vim.fn.getwininfo(session.box_win)[1].wincol, 'splitright: not on the right')
     api.nvim_win_close(opened, true)
     api.nvim_set_current_win(session.box_win)
+    vim.o.splitright = false
+    vim.cmd('vsplit ' .. file)
+    vim.wait(300)
+    opened = api.nvim_get_current_win()
+    t.ok(vim.fn.getwininfo(opened)[1].wincol < vim.fn.getwininfo(session.box_win)[1].wincol, 'not on the left')
+    t.eq(api.nvim_win_get_width(session.log_win), api.nvim_win_get_width(session.box_win), 'on the left: widths')
+    api.nvim_win_close(opened, true)
+    api.nvim_set_current_win(session.box_win)
+    vim.o.splitright = true
     -- the cursor back on the session's side right after (`:vs<CR><C-w>w`): that side is the new one
     feed('<C-w>j')
     vim.cmd('vsplit')

@@ -286,9 +286,11 @@ end
 --- session a second time. The new window is the side the cursor is on after the split.
 function M.resplit(s, new)
   if not (valid(new) and M.active(s)) or s.destroyed then return end
-  local p, lp = api.nvim_win_get_position(new), api.nvim_win_get_position(s.log_win)
+  local p, lp, bp = api.nvim_win_get_position(new), api.nvim_win_get_position(s.log_win),
+    api.nvim_win_get_position(s.box_win)
   local vertical = in_row(new, vim.fn.winlayout()) or false
-  local dir = vertical and (p[2] < lp[2] and 'left' or 'right') or (p[1] < lp[1] and 'above' or 'below')
+  -- beside the one it was split off, which may stand further right than the other
+  local dir = vertical and (p[2] < math.max(lp[2], bp[2]) and 'left' or 'right') or (p[1] < lp[1] and 'above' or 'below')
   local size = vertical and api.nvim_win_get_width(new) or api.nvim_win_get_height(new)
   local cur = api.nvim_get_current_win()
   local enter = cur == new
