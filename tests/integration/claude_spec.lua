@@ -756,19 +756,36 @@ return {
   end,
   ['7v a dialog taller than the screen leaves what it pushed up once in the history'] = function(t)
     setup(t)
-    vim.o.lines = 26
+    -- a new tab is a tab of its own, though its window shows the session for a moment
+    vim.cmd('tabnew')
+    vim.wait(300)
+    t.eq(2, #api.nvim_list_tabpages(), 'the new tab was taken into the session')
+    vim.cmd('tabclose')
+    -- a session of its own: the shared one holds earlier tests' conversation, banner included
+    session:close()
+    session = nil
+    vim.cmd('silent! only')
+    setup(t)
+    -- a short session: a window below takes most of the screen
+    vim.cmd('botright 16new')
+    local below = api.nvim_get_current_win()
+    api.nvim_set_current_win(session.box_win)
+    session:resize() -- WinResized comes from the main loop, which `nvim -l` never reaches
     vim.wait(1500)
-    -- a file of its own: the command really runs, in the folder the tests run in
-    fake.on('notes file', { { tool = 'Bash', input = { command = 'touch ' .. vim.fn.tempname(), description = 'Create the notes file' } } })
-    feed('icreate the notes file<CR><Esc>')
-    t.ok(h.shows('Do you want to proceed', 20000), h.screen())
-    vim.wait(1000)
-    t.ok(session.hist_n > 0, 'the dialog pushed nothing up: the screen is too tall for this test')
-    feed('i<CR><Esc>', 3000)
-    local lines = api.nvim_buf_get_lines(session.buf, 0, -1, false)
-    local count = #vim.tbl_filter(function(l) return l:find('Claude Code v', 1, true) ~= nil end, lines)
-    t.eq(1, count, '\n' .. table.concat(lines, '\n'))
-    vim.o.lines = 40
+    local ok, err = pcall(function()
+      -- a file of its own: the command really runs, in the folder the tests run in
+      fake.on('notes file', { { tool = 'Bash', input = { command = 'touch ' .. vim.fn.tempname(), description = 'Create the notes file' } } })
+      feed('icreate the notes file<CR><Esc>')
+      t.ok(h.shows('Do you want to proceed', 20000), h.screen())
+      vim.wait(1000)
+      t.ok(session.hist_n > 0, 'the dialog pushed nothing up: the screen is too tall for this test: ' .. session.vt.rows)
+      feed('i<CR><Esc>', 3000)
+      local lines = api.nvim_buf_get_lines(session.buf, 0, -1, false)
+      local count = #vim.tbl_filter(function(l) return l:find('Claude Code v', 1, true) ~= nil end, lines)
+      t.eq(1, count, '\n' .. table.concat(lines, '\n'))
+    end)
+    pcall(api.nvim_win_close, below, true)
+    if not ok then error(err, 0) end
   end,
   ['7u up and down in the prompt keep the column, wrapped lines too'] = function(t)
     setup(t)
