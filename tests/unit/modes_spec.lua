@@ -52,6 +52,9 @@ local function start(t, opts, args)
   rpc('nvim_ui_attach', 80, 20, {})
   e.lua([[
     vim.opt.rtp:prepend((...))
+    -- a clipboard of its own, as in the runner; specs that check copies set theirs
+    vim.g.clipboard = { name = 'tests', copy = { ['+'] = function() end, ['*'] = function() end },
+      paste = { ['+'] = function() return {} end, ['*'] = function() return {} end } }
     vim.keymap.set('i', 'jk', '<Esc>')
     vim.o.timeoutlen = 200
     local _, script, log, opts, args = ...

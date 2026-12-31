@@ -5,6 +5,12 @@ vim.opt.rtp:prepend(root)
 vim.o.termguicolors, vim.o.laststatus, vim.o.number = true, 2, false
 local plugins = vim.env.HOME .. '/../plugins'
 
+-- a clipboard of its own: what Claude copies in a scene stays out of the machine's
+local clip = {}
+vim.g.clipboard = { name = 'demo',
+  copy = { ['+'] = function(l) clip['+'] = l end, ['*'] = function(l) clip['*'] = l end },
+  paste = { ['+'] = function() return clip['+'] or {} end, ['*'] = function() return clip['*'] or {} end } }
+
 local fake = dofile(root .. '/tests/fake_api.lua')
 local env = fake.env()
 env.HOME = vim.env.HOME

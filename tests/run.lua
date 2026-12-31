@@ -4,6 +4,12 @@
 local root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h')
 vim.opt.rtp:prepend(root)
 package.path = root .. '/lua/?.lua;' .. root .. '/lua/?/init.lua;' .. package.path
+-- A clipboard of the tests' own: nothing they do reaches the machine's. Specs that check
+-- copies set theirs.
+local clip = {}
+vim.g.clipboard = { name = 'tests',
+  copy = { ['+'] = function(l) clip['+'] = l end, ['*'] = function(l) clip['*'] = l end },
+  paste = { ['+'] = function() return clip['+'] or {} end, ['*'] = function() return clip['*'] or {} end } }
 
 local t = {}
 function t.eq(expected, actual, msg)

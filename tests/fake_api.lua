@@ -119,6 +119,8 @@ function M.env()
   return {
     CLAUDE_CONFIG_DIR = dir, ANTHROPIC_BASE_URL = 'http://127.0.0.1:' .. serve(), ANTHROPIC_API_KEY = KEY,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1', DISABLE_AUTOUPDATER = '1',
+    -- no display: Claude copies through the terminal, never to the machine's clipboard
+    DISPLAY = '', WAYLAND_DISPLAY = '',
   }
 end
 
