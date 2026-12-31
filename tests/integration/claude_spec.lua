@@ -890,6 +890,10 @@ return {
     shows('zero one two three', 'zero')
     feed('wcwONE<Esc>')
     shows('zero ONE two three', 'zero ON')
+    -- `v$` takes the line break too, the border under the answer: the delete stops before it
+    feed('$bv$d')
+    feed('athree<Esc>')
+    shows('zero ONE two three')
     vim.keymap.set('i', '(', '()<C-g>U<Left>', { buffer = session.buf })
     feed('A (in<Esc>')
     shows('zero ONE two three (in)', 'zero ONE two three (i')

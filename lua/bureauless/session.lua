@@ -2523,6 +2523,14 @@ function Session:keymaps()
   for _, lhs in ipairs({ '<PageUp>', '<PageDown>', '<C-f>', '<C-b>', '<C-d>', '<C-u>' }) do
     map({ 'n', 'x' }, lhs, function() panes.scroll(self, lhs) end)
   end
+  -- In Visual mode `$` takes the line break too, and on the last line of the prompt (or of an
+  -- answer) that is the border under it: a delete would reach outside and be undone. There it
+  -- stops on the last character.
+  map('x', '$', function()
+    local rel = vim.v.count1 == 1 and self:cursor_in_region()
+    if not (rel and rel == math.max(self.region.count, 1) - 1) then return '$' end
+    return '<Cmd>call cursor(0, max([1, col("$") - 1]))<CR>'
+  end, true)
   map('n', 'u', function() self:undo(vim.v.count1) end)
   map('n', '<C-r>', function() self:undo(vim.v.count1, true) end)
   map('n', 'gi', function() self:enter_insert('i') end)
