@@ -923,6 +923,38 @@ return {
     feed('dd')
     t.eq('', wait_prompt(''))
   end,
+  ['9 a long answer to a question keeps the whole question on the screen'] = function(t)
+    setup(t)
+    fake.on('ask long', { { tool = 'AskUserQuestion', input = { questions = { { question = 'Favourite cloud?',
+      header = 'Cloud', multiSelect = false, options = { { label = 'Cirrus', description = 'High' },
+        { label = 'Cumulus', description = 'Puffy' } } } } } } })
+    feed('iask long<CR><Esc>')
+    t.ok(vim.wait(20000, function() return session.selected ~= nil end, 50), 'no question appeared')
+    vim.wait(500)
+    feed('i<Down><Down><Esc>')
+    t.ok(vim.wait(2000, function() return session.region and session.region.field end, 50), 'no field')
+    local rows = session.vt.rows
+    -- more text than Claude's screen has rows for
+    feed('A' .. ('word '):rep(math.ceil(rows * session.vt.cols / 5)) .. '<Esc>')
+    t.ok(vim.wait(10000, function() return session.vt.rows > rows end, 50), 'the screen did not grow')
+    local function on_screen()
+      for r = 0, session.vt.rows - 1 do
+        if session.vt:row(r).text:find('Favourite cloud?', 1, true) then return true end
+      end
+    end
+    t.ok(vim.wait(5000, on_screen, 50), 'the question scrolled off the screen')
+    local n = 0
+    for _, line in ipairs(api.nvim_buf_get_lines(session.buf, 0, -1, false)) do
+      if line:find('Favourite cloud?', 1, true) then n = n + 1 end
+    end
+    t.eq(1, n, 'the question shows more than once')
+    session:send('\27', true)
+    t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
+    -- Claude keeps the answer in the prompt, folded into one line: the screen is short again
+    t.ok(vim.wait(5000, function() return session.vt.rows == rows end, 50), 'the screen stayed tall')
+    session:goto_lkl(0)
+    feed('cc<Esc>')
+  end,
   ['9 letters typed in a question reach nothing'] = function(t)
     setup(t)
     fake.on('ask again', { { tool = 'AskUserQuestion', input = { questions = { { question = 'Favourite fruit?',

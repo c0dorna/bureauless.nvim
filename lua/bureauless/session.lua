@@ -963,13 +963,23 @@ function Session:fill_gap(texts)
   self.hist_n = base + same + #lines
 end
 
---- Makes the emulator tall enough for the whole prompt box, and puts it back after.
-function Session:fit(reg)
-  if not self.opts.full_history or not reg or reg.field then return end
-  local height, base = reg.last - reg.first + 1, self.vt.rows - self.extra_rows
+--- Makes the emulator tall enough for the whole prompt box, or the whole question an answer
+--- is being typed into, and puts it back once the prompt box is short again. Claude draws a
+--- dialog taller than its screen over the rows it pushed into the history, which then show
+--- twice, while its top is gone. Panels the user opened size themselves to the screen, so
+--- they would grow with it without end: those are left alone.
+function Session:fit(reg, texts)
+  if not self.opts.full_history or not reg or reg.field and self.own then return end
+  local height = reg.last - reg.first + 1
+  if reg.field then -- from the dialog's border, or the top when it is gone, to its last row
+    local last = #texts
+    while last > 0 and not texts[last]:find('%S') do last = last - 1 end
+    height = last - (input.dialog_rule(texts, self.vt.cols) or 0)
+  end
+  local base = self.vt.rows - self.extra_rows
   if height > 1 and height + BOX_MARGIN > self.vt.rows and self.extra_rows < GROW_MAX then
     self.extra_rows = self.extra_rows + GROW_ROWS
-  elseif self.extra_rows > 0 and (height == 1 or height + BOX_MARGIN + 4 <= base) then
+  elseif self.extra_rows > 0 and not reg.field and (height == 1 or height + BOX_MARGIN + 4 <= base) then
     self.extra_rows = 0
   else
     return
@@ -1063,7 +1073,7 @@ function Session:flush()
   if (reg and reg.key ~= self.region_key) or (not reg and old and old.field) then
     self:switch_region(reg, rows, crow, ccol)
   end
-  self:fit(reg)
+  self:fit(reg, texts)
   if not reg and (self.dialog or self.exited) then self:release() end
   local taken = reg and self:read_back(reg, rows, crow, ccol)
   local body = reg and not reg.field and self.edited or self.shadow
