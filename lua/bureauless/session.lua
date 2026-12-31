@@ -1054,6 +1054,12 @@ function Session:flush()
   local follow = cursor and cursor[1] - 1 >= self.hist_n
     and (inserting or vim.fn.getwininfo(win)[1].topline >= bottom_top(win))
 
+  -- the same for the conversation's window, measured before lines above its view are rewritten
+  -- (history taken back after the screen grew), which moves the view to the first of them
+  if panes.active(self) and self.box_top and vim.fn.getwininfo(self.log_win)[1].botline >= self.box_top then
+    self.follow = true
+  end
+
   self.rendering = true
   vim.bo[buf].modifiable = true
 
