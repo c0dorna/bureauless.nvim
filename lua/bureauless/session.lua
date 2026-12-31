@@ -686,6 +686,11 @@ function Session:feed(data)
     local _, stop = data:find(FRAME_END, from, true)
     local part = data:sub(from, stop or #data)
     if part:find(FRAME_START, 1, true) then self.frame_since = self.frame_since or uv.now() end
+    -- A jump to the top: Claude erases every row and draws all again, which brings back lines
+    -- that had scrolled off, as on a taller screen. The older copy goes.
+    if not self.grown and part:find('\27%[1?;?1?H') then
+      self.grown = { at = uv.now(), hist_n = self.hist_n + #self.pending_sb }
+    end
     self.vt:write(part)
     if not stop then break end
     self.frame_since = nil

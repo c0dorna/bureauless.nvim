@@ -39,7 +39,43 @@ local function marks(buf, row)
   return out
 end
 
+-- As Claude when what it draws gets shorter again: lines that scrolled off first, then a jump to
+-- the top, every row erased and all of it drawn again from its first line.
+local REPAINT = [[
+stty raw -echo
+rows=$(stty size | cut -d' ' -f1)
+rule=$(printf '─%.0s' $(seq 60))
+box() { printf '%s\r\n❯ \r\n%s\r\n  footer\033[2A\r\033[2C' "$rule" "$rule"; }
+for i in $(seq 1 "$rows"); do printf 'line %d\r\n' $i; done
+box
+sleep 0.5
+printf '\033[H'
+for i in $(seq 1 "$rows"); do printf '\033[2K\033[1B'; done
+printf '\033[H'
+for i in $(seq 1 $((rows - 5))); do printf 'line %d\r\n' $i; done
+box
+sleep 30
+]]
+
 return {
+  ['a repaint from the top leaves what had scrolled off once in the history'] = function(t)
+    vim.o.columns, vim.o.lines = 60, 20
+    vim.cmd('silent! only | enew') -- the windows an earlier test left
+    require('bureauless').setup({ cmd = { 'sh', '-c', REPAINT }, auto_insert = false, split = false })
+    local s = require('bureauless').open()
+    local function count(text)
+      local n = 0
+      for _, l in ipairs(api.nvim_buf_get_lines(s.buf, 0, s.region and s.region.start or -1, false)) do
+        if l == text then n = n + 1 end
+      end
+      return n
+    end
+    local last = 'line ' .. (s.vt.rows - 5)
+    t.ok(vim.wait(5000, function() return s.region ~= nil and s.hist_n > 0 and count(last) > 0 end, 20), 'no repaint')
+    vim.wait(800)
+    for i = 1, s.vt.rows - 5 do t.eq(1, count('line ' .. i), 'line ' .. i) end
+    s:destroy()
+  end,
   ['history lines keep their colors and links after an edit runs into them'] = function(t)
     local s = open(t, 40)
     local before = { lines = api.nvim_buf_get_lines(s.buf, 0, -1, false), first = marks(s.buf, 0), last = marks(s.buf, s.hist_n - 1) }
