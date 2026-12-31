@@ -222,6 +222,7 @@ Scrolled up, the conversation stays put while an answer streams in, and the prom
 ![Scrolling up while an answer streams; the view stays, G follows again](https://raw.githubusercontent.com/c0dorna/bureauless.nvim/assets/f-scroll.gif)
 
 - `full_history` (`true`): keep the whole conversation in the buffer. With `false` Claude runs fullscreen and the buffer only mirrors its screen.
+- `fullscreen` (`false`): run Claude's fullscreen renderer, which `/buddy` needs, and still keep the whole conversation in the buffer. Claude gets a screen taller than the window, the blank rows between its conversation and its prompt box are left out, and the rows that leave the top of its view go to the history. A conversation resumed in this mode comes back as far as that taller screen reaches.
 
 ### Motions stay in their window
 
@@ -344,6 +345,7 @@ Defaults:
 require('bureauless').setup({
   cmd = { 'claude' },
   full_history = true,   -- keep the whole conversation in the buffer
+  fullscreen = false,    -- Claude's fullscreen renderer (/buddy), the whole conversation still kept
   split = true,          -- the conversation and the prompt box as two windows
   editor = true,         -- open files for $EDITOR in a split of this Neovim
   close_on_exit = true,  -- close the buffer after /exit
@@ -394,7 +396,7 @@ Each character of a link label (OSC 8) knows its target: libghostty-vt keeps lin
 
 The prompt box rows are replaced by the prompt text, one buffer line per prompt line. When you edit those lines, the plugin compares the text before and after and sends Claude only the keystrokes for the difference (arrows to get there, backspaces, the new text). When Claude changes the prompt itself (history, completion, submit), the plugin reads it back from the screen.
 
-`full_history = true` runs Claude with `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1`, which keeps it out of fullscreen mode so its output scrolls like a normal program's.
+`full_history = true` runs Claude with `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1`, which keeps it out of fullscreen mode so its output scrolls like a normal program's. `fullscreen = true` sets it to `0` and `CLAUDE_CODE_NO_FLICKER=1` instead, and gives Claude a screen 300 rows taller than the window: Claude draws its conversation only where it shows, so what scrolls past between two redraws is only ever seen on a screen that tall. The rows that leave the top of that screen are kept as history by comparing each redraw with the one before.
 
 Each session buffer has `vim.b.bureauless_job_pid`, the pid of the `claude` process it shows, for tools that look at what Neovim has open. It is cleared when Claude exits. `vim.b.terminal_job_pid` is not set, since plugins take it to mean a real `:terminal`.
 

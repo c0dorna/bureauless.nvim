@@ -63,7 +63,7 @@ local osc = require('bureauless.osc')
 local line = require('bureauless.term.line')
 
 local VTERM_ATTR_URI, VTERM_VALUETYPE_INT = 13, 2
-local VTERM_PROP_CURSORVISIBLE, VTERM_PROP_TITLE = 1, 4
+local VTERM_PROP_CURSORVISIBLE, VTERM_PROP_ALTSCREEN, VTERM_PROP_TITLE = 1, 3, 4
 local VTERM_DAMAGE_ROW = 1
 local COLOR_INDEXED, COLOR_DEFAULT_FG, COLOR_DEFAULT_BG = 0x01, 0x02, 0x04
 
@@ -131,6 +131,8 @@ function M.new(opts)
   self.prop_cb = ffi.cast('int (*)(int, VTermValue*, void*)', function(prop, val)
     if prop == VTERM_PROP_CURSORVISIBLE then
       self.cursor_visible = val.boolean ~= 0
+    elseif prop == VTERM_PROP_ALTSCREEN then
+      self.altscreen = val.boolean ~= 0
     elseif prop == VTERM_PROP_TITLE then
       -- may come in pieces; `bits` is the length (30 bits), then "first" and "last" flags
       local bits = tonumber(val.string.bits % 2 ^ 32)

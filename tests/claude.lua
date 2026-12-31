@@ -65,8 +65,8 @@ function M.close_dialog()
 end
 
 --- Starts Claude in the current window with a configuration of its own, made by
---- `prepare(env)` before it starts, and extra `args` for the command.
-function M.start(t, args, prepare)
+--- `prepare(env)` before it starts, extra `args` for the command and `opts` for the plugin.
+function M.start(t, args, prepare, opts)
   if vim.fn.executable('claude') == 0 then t.skip('claude not installed') end
   vim.o.columns, vim.o.lines = 120, 40
   for _, k in ipairs({ 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID',
@@ -77,10 +77,11 @@ function M.start(t, args, prepare)
   local env = M.fake.env()
   if prepare then prepare(env) end
   M.env = env
-  require('bureauless').setup({ cmd = vim.list_extend({ 'claude', '--model', 'haiku', '--permission-mode', 'default' }, args or {}),
+  require('bureauless').setup(vim.tbl_extend('force', {
+    cmd = vim.list_extend({ 'claude', '--model', 'haiku', '--permission-mode', 'default' }, args or {}),
     env = env,
-    -- `nvim -l` never runs the insert mode it would switch to; the unit tests cover it
-    auto_insert = false })
+    -- the tests never run the insert mode it would switch to; the unit tests cover it
+    auto_insert = false }, opts or {}))
   M.session = require('bureauless').open()
   t.ok(vim.wait(20000, function() return M.session.region ~= nil end, 100), 'prompt box never appeared')
   vim.wait(500)

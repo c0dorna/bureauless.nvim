@@ -7,6 +7,10 @@ M.defaults = {
   --- (sets CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1). With `false`, the buffer only
   --- mirrors the visible screen.
   full_history = true,
+  --- Run Claude's fullscreen renderer (`/tui fullscreen`), which `/buddy` needs, and still keep
+  --- the whole conversation in the buffer: Claude gets a screen taller than the window, and the
+  --- rows that leave its top are kept as history. Overrides `full_history`.
+  fullscreen = false,
   --- Open files that Claude hands to $EDITOR (/memory, /keybindings) in a split of this
   --- Neovim. Closing the split goes back to Claude. `false` leaves $EDITOR alone.
   editor = true,

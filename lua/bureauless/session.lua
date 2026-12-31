@@ -42,6 +42,9 @@ local HOLD_MAX_MS, CANCEL_MS = 2000, 500
 -- The emulator gets GROW_ROWS more rows when the prompt box comes this close to its height:
 -- what scrolls off its top could not be read back.
 local GROW_ROWS, GROW_MAX, BOX_MARGIN = 50, 1000, 8
+-- Rows Claude's fullscreen view gets beyond the window's: its conversation is drawn only where
+-- it shows, so what scrolls past within one redraw is only ever seen on a screen this tall.
+local FULLSCREEN_ROWS = 300
 local REDRAW_MS = 1000 -- how long Claude may take to draw on a resized screen
 local MOVE_MS = 10000 -- how soon after the picker of `/resume` Claude's exit may name another directory
 local HINT_MS = 2500
@@ -179,7 +182,7 @@ function M.open(args, prev, cwd, job)
     opts = opts, hist_n = 0, hist = {}, hist_hl = {}, live = {}, name = '', pending_sb = {}, queue = {}, last_send = 0,
     fields = {}, saved = {}, typed = {}, undos = {}, dialog_typed = '', region_key = 'prompt',
     waiting = {}, shadow = '', claude_cur = 0, lkl = 0, dirty_edit = false, args = args,
-    sent = {}, extra_rows = 0, cwd = cwd or vim.fn.getcwd(),
+    sent = {}, extra_rows = opts.fullscreen and FULLSCREEN_ROWS or 0, cwd = cwd or vim.fn.getcwd(),
   }, Session)
   -- A known session id lets `:BL /reload!` reopen the same conversation.
   if job then
@@ -249,7 +252,12 @@ function M.open(args, prev, cwd, job)
   -- Claude marks where each redraw starts and ends, but not inside tmux. It is not: its
   -- terminal is this plugin.
   if not opts.env.TMUX then env.TMUX = '' end
-  if opts.full_history then env.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = '1' end
+  if opts.fullscreen then
+    -- set, not left out: a Claude started from inside another one would inherit its '1'
+    env.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN, env.CLAUDE_CODE_NO_FLICKER = '0', '1'
+  elseif opts.full_history then
+    env.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = '1'
+  end
   local to = function(data) if not self.destroyed then self:feed(data) end end
   local exit = function(code) vim.schedule(function() self:on_exit(code) end) end
   local chan = job and job.chan
@@ -688,7 +696,7 @@ function Session:feed(data)
     if part:find(FRAME_START, 1, true) then self.frame_since = self.frame_since or uv.now() end
     -- A jump to the top: Claude erases every row and draws all again, which brings back lines
     -- that had scrolled off, as on a taller screen. The older copy goes.
-    if not self.grown and part:find('\27%[1?;?1?H') then
+    if not self.grown and not self.vt.altscreen and part:find('\27%[1?;?1?H') then
       self.grown = { at = uv.now(), hist_n = self.hist_n + #self.pending_sb }
     end
     self.vt:write(part)
@@ -1089,7 +1097,7 @@ end
 --- twice, while its top is gone. Panels the user opened size themselves to the screen, so
 --- they would grow with it without end: those are left alone.
 function Session:fit(reg, texts)
-  if not self.opts.full_history or not reg or reg.field and self.own then return end
+  if not self.opts.full_history or self.opts.fullscreen or not reg or reg.field and self.own then return end
   local height = reg.last - reg.first + 1
   if reg.field then -- from the dialog's border, or the top when it is gone, to its last row
     local last = #texts
@@ -1105,6 +1113,36 @@ function Session:fit(reg, texts)
     return
   end
   vim.schedule(function() if not self.destroyed then self:resize() end end)
+end
+
+--- Claude's fullscreen view keeps no scrollback: it scrolls the conversation itself. Rows that
+--- leave the top of its view between two frames are kept as history, as a terminal would.
+--- The view is the rows above the prompt box; a shift is taken when the rows now at the top
+--- were, in the last frame, some rows further down.
+local SCROLL_MATCH = 4
+function Session:catch_scroll(rows, texts, reg)
+  if not self.vt.altscreen then self.view = nil; return end
+  local top = reg and not reg.field and reg.first - 1 or #texts
+  local prev = self.view
+  self.view = { rows = vim.list_slice(rows, 1, top), texts = vim.list_slice(texts, 1, top) }
+  if not prev or #prev.texts == 0 then return end
+  local cur = self.view.texts
+  local function same(k)
+    local m, solid = math.min(#prev.texts - k, #cur), 0
+    if m < SCROLL_MATCH then return false end
+    for i = 1, m do
+      if prev.texts[k + i] ~= cur[i] then return i > SCROLL_MATCH and solid >= 2 end
+      if cur[i]:find('%S') then solid = solid + 1 end
+    end
+    return solid >= 2
+  end
+  if same(0) then return end
+  for k = 1, #prev.texts - SCROLL_MATCH do
+    if same(k) then
+      for i = 1, k do self.pending_sb[#self.pending_sb + 1] = prev.rows[i] end
+      return
+    end
+  end
 end
 
 function Session:flush()
@@ -1141,6 +1179,7 @@ function Session:flush()
   -- `/resume` in a conversation, with one from another directory picked: Claude stays
   if self.picker_at and not self.exited and self:follow_move() then return end
   local reg = self:locate(texts, crow, ccol)
+  self:catch_scroll(rows, texts, reg)
   self:park_field(reg)
   local parked = self.park and reg
   if parked then reg = nil end -- still choosing: the field is one more option
@@ -1220,8 +1259,20 @@ function Session:flush()
   local live, region_start, region_count = {}, nil, 0
   local last = #rows
   while last > 0 and rows[last].text == '' and not (reg and last - 1 <= reg.last) do last = last - 1 end
+  -- Claude's fullscreen view draws the conversation from its top and the prompt box at its
+  -- bottom: the blank rows between, on a screen taller than the window, are left out but one.
+  local gap_from, gap_to
+  if vt.altscreen then
+    local top = reg and not reg.field and reg.first or input.dialog_rule(texts, vt.cols) or #texts
+    local g = top - 1 -- 0-based rows: the status line above the box stays
+    while g >= 0 and texts[g + 1]:find('%S') do g = g - 1 end
+    local blank = g
+    while blank >= 0 and not texts[blank + 1]:find('%S') do blank = blank - 1 end
+    if g - blank > 1 then gap_from, gap_to = blank + 2, g end
+  end
   local r = 0
   while r < last do
+    if r == gap_from then r = gap_to + 1 end
     live_row[r] = #live
     if reg and r == reg.first then
       region_start = #live

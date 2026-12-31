@@ -238,6 +238,8 @@ the session back into a buffer.
     require('bureauless').setup({
       cmd = { 'claude' },    -- `:BL` flags are appended
       full_history = true,   -- keep the whole conversation in the buffer
+      fullscreen = false,    -- Claude's fullscreen renderer (/buddy), the
+                             -- whole conversation still kept
       split = true,          -- conversation and prompt box as two windows
       editor = true,         -- open files for $EDITOR in a split
       close_on_exit = true,  -- close the buffer after /exit

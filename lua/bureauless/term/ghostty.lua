@@ -508,6 +508,9 @@ function M:write(data)
     end
   end
   self:_report_history()
+  local k = consts()
+  C.ghostty_terminal_get(self.t, k.TerminalData.ACTIVE_SCREEN, scratch.i32)
+  self.altscreen = scratch.i32[0] == k.TerminalScreen.ALTERNATE
   self:_update()
 end
 

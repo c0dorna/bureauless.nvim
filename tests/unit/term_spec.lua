@@ -18,6 +18,15 @@ return {
     t.ok(err:find('ghostty: nope', 1, true) and err:find('libvterm: nope', 1, true), err)
     t.ok(not pcall(none.new, { rows = 1, cols = 1 }), 'new should fail')
   end,
+  ['the alternate screen is told apart from the main one'] = function(t)
+    local vt = vterm.new({ rows = 4, cols = 30 })
+    t.ok(not vt.altscreen, 'starts on the main screen')
+    vt:write('\27[?1049h')
+    t.eq(true, vt.altscreen)
+    vt:write('\27[?1049l')
+    t.eq(false, vt.altscreen)
+    vt:close()
+  end,
   ['text, colors and cursor'] = function(t)
     local vt = vterm.new({ rows = 4, cols = 30 })
     vt:write('plain \27[1;38;2;255;0;0mRED\27[0m\r\nsecond')
