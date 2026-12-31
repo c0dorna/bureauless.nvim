@@ -2,6 +2,22 @@
 --   nvim --headless --clean -l tests/run.lua [unit|integration|<file>...]
 -- Each spec file returns a table of { ["name"] = function(t) ... end }.
 local root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h')
+
+-- `nvim -l` runs a script while Neovim is still starting, and then setting 'lines' changes
+-- the number but not the screen: windows laid out for the new size are drawn past its end
+-- (an assertion in builds that check, out of bounds in the others). So the tests run in a
+-- second Neovim, started once that one's startup is over, its output passed through.
+if not vim.env.BUREAULESS_TEST_ARGS then
+  vim.env.BUREAULESS_TEST_ARGS = vim.json.encode({ unpack(_G.arg or {}) })
+  local code
+  vim.uv.spawn(vim.v.progpath, {
+    args = { '--headless', '--clean', '-c', 'luafile ' .. vim.fn.fnameescape(root .. '/tests/run.lua') },
+    stdio = { 0, 1, 2 },
+  }, function(c) code = c end)
+  vim.wait(4 * 3600 * 1000, function() return code ~= nil end, 50)
+  os.exit(code or 1)
+end
+_G.arg = vim.json.decode(vim.env.BUREAULESS_TEST_ARGS)
 vim.opt.rtp:prepend(root)
 package.path = root .. '/lua/?.lua;' .. root .. '/lua/?/init.lua;' .. package.path
 -- A clipboard of the tests' own: nothing they do reaches the machine's. Specs that check
