@@ -2021,12 +2021,20 @@ function Session:attach()
       self:resize()
     end,
   })
+  local function pin()
+    if self.destroyed then return end
+    for _, win in ipairs(vim.fn.win_findbuf(self.buf)) do
+      if not panes.active(self) or win ~= self.log_win and win ~= self.box_win then self:pin(win) end
+    end
+    panes.pin(self)
+  end
   api.nvim_create_autocmd('WinScrolled', {
     group = self.augroup, callback = function()
-      for _, win in ipairs(vim.fn.win_findbuf(self.buf)) do
-        if not panes.active(self) or win ~= self.log_win and win ~= self.box_win then self:pin(win) end
-      end
-      panes.pin(self)
+      pin()
+      -- and again once Neovim has handled the keys already waiting: it tells a scroll from
+      -- where the windows were before this undid it, so the next turn of the wheel, landing
+      -- back there, would pass unseen and stay
+      vim.schedule(pin)
     end,
   })
   api.nvim_create_autocmd('ModeChanged', {

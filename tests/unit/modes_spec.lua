@@ -3,7 +3,7 @@
 -- only a Neovim with a user interface stays in insert mode between keys.
 local root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h')
 
--- Keys P, N, X, Y, S, Q, R, V, W, T, U, G, J and K come from the test and change the screen; they are not recorded.
+-- Keys P, N, L, X, Y, S, Q, R, V, W, T, U, G, J and K come from the test and change the screen; they are not recorded.
 local SCRIPT = [[
 stty raw -echo
 rule=$(printf '─%.0s' $(seq 80))
@@ -16,7 +16,7 @@ busy() { draw "chat\r\n$rule\r\n❯ \r\n$rule\r\n  mode · esc to interrupt\033[
 case " $0 $* " in *' --resume '*) options 'Resume?' ;; *' trust '*) options 'Trust this folder?' ;; *) prompt ;; esac # as `claude --resume`, or a first start in a folder
 while IFS= read -rsn1 k; do
   case $k in
-    P) prompt ;; N) busy ;; X) options 'First?' ;; Y) options 'Second?' ;; S) search ;;
+    P) prompt ;; N) busy ;; L) printf 'line %s\r\n' $(seq 60); printf '%b' "$rule\r\n❯ \r\n$rule\r\n  footer\033[2A\033[3G" ;; X) options 'First?' ;; Y) options 'Second?' ;; S) search ;;
     Q) options 'Ask  Color   Pets\r\n Color?' ;; R) options 'Ask  Color ✔  Pets\r\n Pets?' ;;
     V) options 'Bash command\r\n ls' ;; W) options 'Bash command\r\n rm (all) 2' ;;
     T) panel "chat\r\n$rule\r\n  Settings  Usage  Stats" ;; U) panel 'tall page' ;;
@@ -256,6 +256,20 @@ return {
     e.lua('vim.api.nvim_win_set_cursor(0, { S.box_top, 0 })') -- the log's last line
     e.keys('j', 200)
     t.eq({ true, 0 }, at())
+  end),
+  ['the conversation window never scrolls onto the prompt box'] = with(function(t, e)
+    e.screen('L')
+    t.ok(e.lua('return S.log_win ~= nil and S.box_top > 20'), 'no long conversation')
+    -- queued in one go, so no request of the test's wakes Neovim between them: up a little,
+    -- then down past the end, where each turn of the wheel is undone
+    e.lua([[
+      local row = vim.api.nvim_win_get_position(S.log_win)[1] + 1
+      for _, dir in ipairs({ 'up', 'up', 'up', 'down', 'down', 'down', 'down', 'down', 'down' }) do
+        vim.api.nvim_input_mouse('wheel', dir, '', 0, row, 5)
+      end
+    ]])
+    vim.wait(300)
+    t.eq(e.lua('return S.box_top'), e.lua('return vim.fn.getwininfo(S.log_win)[1].botline'))
   end),
   ['<C-g> gives the prompt box the whole window, and gives it back'] = with(function(t, e)
     local function heights() return e.lua('return { vim.api.nvim_win_get_height(S.box_win), '
