@@ -403,8 +403,11 @@ function M.layout(s, top, first)
   local info = vim.fn.getwininfo(s.log_win)[1]
   if top == 0 then
     set_top(s.log_win, 1)
+    s.follow = follow -- nothing above the box for a moment (Claude drawing all again): keeps following
   elseif follow or info.botline > top then
     set_top(s.log_win, top_for(s.log_win, top))
+    -- with its cursor at the end too, a resize (which keeps the cursor in view) keeps it there
+    if follow and api.nvim_get_current_win() ~= s.log_win then api.nvim_win_set_cursor(s.log_win, { top, 0 }) end
   end
   -- each window's cursor stays in its own part, or entering it would carry on into the other
   if api.nvim_win_get_cursor(s.log_win)[1] > top then api.nvim_win_set_cursor(s.log_win, { math.max(top, 1), 0 }) end

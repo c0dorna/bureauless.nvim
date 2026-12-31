@@ -1403,11 +1403,19 @@ function Session:write_live(live)
       end
     end
   else
+    -- the lines the same as before stay, so windows showing them do not move (with no history
+    -- yet, as in Claude's fullscreen view, they are the whole buffer)
+    local same = 0
+    if api.nvim_buf_line_count(self.buf) == h + #self.live then
+      while live[same + 1] and self.live[same + 1] and live[same + 1].sig == self.live[same + 1].sig do
+        same = same + 1
+      end
+    end
     local t = {}
-    for i, line in ipairs(live) do t[i] = line.text end
-    api.nvim_buf_set_lines(self.buf, h, -1, false, t)
-    clear(self.buf, h, -1)
-    for i, line in ipairs(live) do self:paint(h + i - 1, line) end
+    for i = same + 1, #live do t[#t + 1] = live[i].text end
+    api.nvim_buf_set_lines(self.buf, h + same, -1, false, t)
+    clear(self.buf, h + same, -1)
+    for i = same + 1, #live do self:paint(h + i - 1, live[i]) end
   end
 end
 
