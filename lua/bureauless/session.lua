@@ -1038,31 +1038,44 @@ function Session:drop_overlap(texts)
 end
 
 --- On a shorter screen Claude draws only its last lines, and a line above those may have been
---- dropped instead of moved to the history: takes it from the screen before.
+--- overwritten instead of moved to the history: takes it from the screen before. The rows that
+--- follow it are looked for on the screen, or in the history when Claude printed on before the
+--- next redraw and they scrolled off too.
 function Session:fill_gap(texts)
-  local old, best, first = self.shrunk.rows, 2, nil -- a match needs three rows
-  for q = 1, #old do
+  local old, base = self.shrunk.rows, self.shrunk.hist_n
+  local moved = self.hist_n - base
+  if moved < 0 then return end
+  -- what was drawn since: the lines that reached the history, then the screen
+  local drawn = {}
+  for i = base + 1, self.hist_n do drawn[#drawn + 1] = self.hist[i] end
+  vim.list_extend(drawn, texts)
+  -- They agree with the old rows up to a point; a lost row is one they skip there: what is drawn
+  -- from that point on is found again among the old rows further down.
+  local same = 0
+  while drawn[same + 1] and old[same + 1] and drawn[same + 1] == old[same + 1].text do same = same + 1 end
+  local p = same + 1
+  if p > moved + 1 or not drawn[p] then return end
+  local best, q0 = 2, nil -- a match needs three rows
+  for q = p + 1, #old do
     local n, blank = 0, true
-    while texts[n + 1] and old[q + n] and old[q + n].text == texts[n + 1] do
+    while drawn[p + n] and old[q + n] and old[q + n].text == drawn[p + n] do
+      blank = blank and not drawn[p + n]:find('%S')
       n = n + 1
-      blank = blank and not texts[n]:find('%S')
     end
-    if n > best and not blank then best, first = n, q end
+    if n > best and not blank then best, q0 = n, q end
   end
-  local moved = self.hist_n - self.shrunk.hist_n
-  if not first or moved < 0 or first - 1 <= moved then return end
-  -- What is above the first drawn line is known from before, so all from the gap on is replaced.
-  local base, same = self.shrunk.hist_n, 0
-  while same < moved and self.hist[base + same + 1] == old[same + 1].text do same = same + 1 end
-  local lines = {}
-  for i = same + 1, first - 1 do lines[#lines + 1] = { text = old[i].text, runs = old[i].runs } end
-  api.nvim_buf_set_lines(self.buf, base + same, self.hist_n, false, vim.tbl_map(function(l) return l.text end, lines))
-  clear(self.buf, base + same, base + same + #lines)
+  if not q0 then return end
+  local from, to, lines = base + same, base + same, {}
+  for i = p, q0 - 1 do lines[#lines + 1] = { text = old[i].text, runs = old[i].runs } end
+  api.nvim_buf_set_lines(self.buf, from, to, false, vim.tbl_map(function(l) return l.text end, lines))
+  clear(self.buf, from, from + #lines)
+  local hist, hl = vim.list_slice(self.hist, 1, from), vim.list_slice(self.hist_hl, 1, from)
   for i, line in ipairs(lines) do
-    self.hist[base + same + i], self.hist_hl[base + same + i] = line.text, pack(line.runs)
-    self:paint(base + same + i - 1, line)
+    hist[from + i], hl[from + i] = line.text, pack(line.runs)
+    self:paint(from + i - 1, line)
   end
-  self.hist_n = base + same + #lines
+  for i = to + 1, self.hist_n do hist[#hist + 1], hl[#hl + 1] = self.hist[i], self.hist_hl[i] end
+  self.hist, self.hist_hl, self.hist_n = hist, hl, #hist
 end
 
 --- Makes the emulator tall enough for the whole prompt box, or the whole question an answer
