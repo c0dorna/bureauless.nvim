@@ -419,6 +419,10 @@ return {
   end,
   ['7l4c a tall prompt sent and cancelled comes back with no blank rows under it'] = function(t)
     setup(t)
+    fake.on('mark the end', { { text = 'marked row A\nmarked row B' } })
+    feed('imark the end<CR><Esc>')
+    t.ok(h.shows('marked row B', 10000), 'no answer')
+    vim.wait(1500)
     fake.on('CANCELTALL', { { text = 'too late', pause = 5000 } })
     feed('iCANCELTALL<Esc>', 100)
     for i = 1, 30 do feed('A<C-j>prompt row ' .. i .. '<Esc>', 20) end
@@ -437,6 +441,15 @@ return {
       return api.nvim_win_text_height(box, { start_row = info.topline - 1 }).all >= info.height, info
     end
     t.ok(filled(), 'blank rows under the prompt')
+    -- the conversation as before: the rows the prompt pushed off come back once, without it
+    vim.wait(1000)
+    local seen, echo = 0, false
+    for _, l in ipairs(api.nvim_buf_get_lines(session.buf, 0, session.box_top, false)) do
+      if l:find('marked row B', 1, true) then seen = seen + 1 end
+      echo = echo or l:find('^❯ CANCELTALL') ~= nil
+    end
+    t.eq(1, seen, 'the rows above the prompt, after it was cancelled')
+    t.ok(not echo, 'the cancelled prompt stays in the conversation')
     -- as Neovim leaves it when the box was short while its cursor went to the end, then grew:
     -- scrolled past the end, which the next scroll check pulls back
     api.nvim_win_call(box, function() vim.fn.winrestview({ topline = api.nvim_buf_line_count(session.buf) - 2 }) end)

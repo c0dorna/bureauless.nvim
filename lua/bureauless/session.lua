@@ -1030,6 +1030,7 @@ end
 --- On a taller screen Claude also draws lines from before, which are in the history already,
 --- and may push some of them into it again: drops the older ones. Returns true when it did.
 function Session:drop_overlap(texts)
+  if self.grown.sent then return self:drop_unsent(texts) end
   local before = math.min(self.grown.hist_n, self.hist_n)
   local drawn = {}
   for i = before + 1, self.hist_n do drawn[#drawn + 1] = self.hist[i] end
@@ -1047,6 +1048,33 @@ function Session:drop_overlap(texts)
       return true
     end
   end
+end
+
+--- A prompt sent, pushed into the history while Claude showed it, then interrupted and put
+--- back in the box: Claude draws again what was above it. When the screen starts with the
+--- rows before that prompt in the history, the prompt and what followed it there go, and so
+--- does the older copy of those rows.
+function Session:drop_unsent(texts)
+  local e
+  for i = self.hist_n, math.max(self.grown.sent, 0) + 1, -1 do
+    if self.hist[i]:find('^❯ ') then e = i; break end
+  end
+  if not e then return false end
+  local before = e - 1
+  for n = math.min(before, #texts), 2, -1 do
+    local blank, i = true, 1
+    while i <= n and self.hist[before - n + i] == texts[i] do
+      blank = blank and not texts[i]:find('%S')
+      i = i + 1
+    end
+    if i > n and not blank then
+      api.nvim_buf_set_lines(self.buf, before - n, self.hist_n, false, {})
+      for k = before - n + 1, self.hist_n do self.hist[k], self.hist_hl[k] = nil, nil end
+      self.hist_n = before - n
+      return true
+    end
+  end
+  return false
 end
 
 --- On a shorter screen Claude draws only its last lines, and a line above those may have been
@@ -1977,6 +2005,13 @@ function Session:send(bytes, alone, anywhere)
     self.stale = true
     self.submitted = nil -- if the text just sent shows up again, this key brought it back
     if bytes ~= '\r' and self.region and not self.region.field then self.hold = { cancel = bytes == '\27' } end
+    if bytes == '\r' and self.region and not self.region.field then
+      self.sent_hist = self.hist_n + #self.pending_sb
+    elseif (bytes == '\3' or bytes == '\27') and self.sent_hist then
+      -- an interrupt may put the prompt just sent back in the box: Claude then draws again
+      -- what was above it, which may have gone to the history with it
+      self.grown = { at = uv.now(), hist_n = self.hist_n + #self.pending_sb, sent = self.sent_hist }
+    end
     self.queue[#self.queue + 1] = { bytes, 30, true, text, where }
   else
     for _, c in ipairs(chunks(bytes, self.opts.type_chunk)) do
