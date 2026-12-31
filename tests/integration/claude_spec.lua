@@ -382,6 +382,36 @@ return {
         and h.screen():find('followed', 1, true) ~= nil
     end, 50), 'the log stayed scrolled up')
   end,
+  ['7l4c a tall prompt sent and cancelled comes back with no blank rows under it'] = function(t)
+    setup(t)
+    fake.on('CANCELTALL', { { text = 'too late', pause = 5000 } })
+    feed('iCANCELTALL<Esc>', 100)
+    for i = 1, 30 do feed('A<C-j>prompt row ' .. i .. '<Esc>', 20) end
+    vim.wait(1000)
+    feed('A<CR>', 500)
+    feed('<C-c><Esc>', 0)
+    -- drawn all along, as on a screen: a window's view follows its cursor only when drawn
+    t.ok(vim.wait(5000, function()
+      vim.cmd('redraw')
+      return (session:region_lines()[31] or ''):find('prompt row 30', 1, true) ~= nil
+    end, 20), 'the prompt did not come back')
+    vim.wait(1000, function() vim.cmd('redraw') end, 20)
+    local box = session.box_win
+    local function filled()
+      local info = vim.fn.getwininfo(box)[1]
+      return api.nvim_win_text_height(box, { start_row = info.topline - 1 }).all >= info.height, info
+    end
+    t.ok(filled(), 'blank rows under the prompt')
+    -- as Neovim leaves it when the box was short while its cursor went to the end, then grew:
+    -- scrolled past the end, which the next scroll check pulls back
+    api.nvim_win_call(box, function() vim.fn.winrestview({ topline = api.nvim_buf_line_count(session.buf) - 2 }) end)
+    api.nvim_exec_autocmds('WinScrolled', {})
+    local ok, info = filled()
+    t.ok(ok, ('the box shows from line %d of %d in %d rows'):format(info.topline, api.nvim_buf_line_count(session.buf), info.height))
+    for _ = 1, 3 do feed('ggd9j', 100) end
+    feed('cc<Esc>')
+    t.eq('', wait_prompt(''))
+  end,
   ['7l5 crossing between the two is a window change, selections stay, splits go around both'] = function(t)
     setup(t)
     local box, log = session.box_win, session.log_win

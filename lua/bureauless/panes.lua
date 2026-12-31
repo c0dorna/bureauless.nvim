@@ -421,7 +421,14 @@ end
 function M.pin(s)
   if not (M.active(s) and s.box_top) then return end
   local box_top = vim.fn.getwininfo(s.box_win)[1].topline
-  if box_top < s.box_top + 1 or s.box_fits and box_top ~= s.box_top + 1 then set_top(s.box_win, s.box_top + 1) end
+  if box_top < s.box_top + 1 or s.box_fits and box_top ~= s.box_top + 1 then
+    set_top(s.box_win, s.box_top + 1)
+  elseif not s.box_fits then
+    -- never past its end, blank rows under the prompt (Neovim keeps the view it had while the
+    -- box was shorter, its cursor at the end, when it grows back)
+    local last = top_for(s.box_win, api.nvim_buf_line_count(s.buf))
+    if box_top > last then set_top(s.box_win, math.max(last, s.box_top + 1)) end
+  end
   if vim.fn.getwininfo(s.log_win)[1].botline > s.box_top and s.box_top > 0 then
     set_top(s.log_win, top_for(s.log_win, s.box_top))
   end
