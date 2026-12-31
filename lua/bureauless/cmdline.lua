@@ -22,6 +22,7 @@ function M.room()
 end
 
 local function close()
+  vim.on_key(nil, ns)
   if win and api.nvim_win_is_valid(win) then api.nvim_win_close(win, true) end
   win = nil
 end
@@ -75,6 +76,9 @@ function M.update()
   else
     win = api.nvim_open_win(buf, false, vim.tbl_extend('force', cfg, { noautocmd = true }))
     vim.wo[win].winhighlight = 'Normal:Pmenu'
+    -- keys like <Down> or <Up> close the menu without changing the command line: after any key,
+    -- the names follow the menu, or go with it
+    vim.on_key(function() vim.schedule(M.update) end, ns)
   end
   vim.cmd.redraw()
 end

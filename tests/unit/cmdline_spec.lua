@@ -92,4 +92,19 @@ return {
     e.stop()
     if not ok then error(err, 0) end
   end,
+  ['a key that closes the menu takes the names away with it'] = function(t)
+    local e = start('longest:full,full')
+    local ok, err = xpcall(function()
+      for _, key in ipairs({ '<Down>', '<Up>' }) do
+        e.keys(':BL /resume ', 300)
+        t.ok(e.lua(NAMES) ~= vim.NIL, 'no names beside the menu')
+        e.keys(key, 300)
+        t.eq(true, vim.tbl_isempty(e.lua('return vim.fn.pum_getpos()')), key .. ' left the menu open')
+        t.eq(vim.NIL, e.lua(NAMES), 'the names stay after ' .. key)
+        e.keys('<Esc>', 200)
+      end
+    end, debug.traceback)
+    e.stop()
+    if not ok then error(err, 0) end
+  end,
 }
