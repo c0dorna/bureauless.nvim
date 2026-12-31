@@ -22,11 +22,12 @@ return {
     vim.cmd('silent! only')
     local s = h.start(t, nil, nil, { fullscreen = true })
     t.ok(vim.wait(5000, function() return s.vt.altscreen end, 50), 'not fullscreen')
+    t.eq(1000, s.extra_rows, 'the default rows beyond the window')
     local lines, keys = {}, {}
-    for i = 1, 450 do lines[i], keys[i] = ('line %d of a long answer'):format(i), ('line %d '):format(i) end
+    for i = 1, 1200 do lines[i], keys[i] = ('line %d of a long answer'):format(i), ('line %d '):format(i) end
     h.fake.on('long answer', { { chunks = 40, pause = 20, text = table.concat(lines, '\n') } })
     h.feed('ilong answer<CR><Esc>')
-    t.ok(h.shows('line 450 of', 30000), 'no answer:' .. h.screen())
+    t.ok(h.shows('line 1200 of', 60000), 'no answer:' .. h.screen())
     vim.wait(1500)
     t.ok(s.hist_n > 0, 'nothing went to the history')
     once(t, '(line %d+ )of a long answer', keys, 'answered')

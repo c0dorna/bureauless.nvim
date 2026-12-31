@@ -240,6 +240,7 @@ the session back into a buffer.
       full_history = true,   -- keep the whole conversation in the buffer
       fullscreen = false,    -- Claude's fullscreen renderer (/buddy), the
                              -- whole conversation still kept
+      fullscreen_rows = 1000, -- rows its screen gets beyond the window's
       split = true,          -- conversation and prompt box as two windows
       editor = true,         -- open files for $EDITOR in a split
       close_on_exit = true,  -- close the buffer after /exit

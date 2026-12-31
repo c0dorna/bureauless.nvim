@@ -42,9 +42,6 @@ local HOLD_MAX_MS, CANCEL_MS = 2000, 500
 -- The emulator gets GROW_ROWS more rows when the prompt box comes this close to its height:
 -- what scrolls off its top could not be read back.
 local GROW_ROWS, GROW_MAX, BOX_MARGIN = 50, 1000, 8
--- Rows Claude's fullscreen view gets beyond the window's: its conversation is drawn only where
--- it shows, so what scrolls past within one redraw is only ever seen on a screen this tall.
-local FULLSCREEN_ROWS = 300
 local REDRAW_MS = 1000 -- how long Claude may take to draw on a resized screen
 local MOVE_MS = 10000 -- how soon after the picker of `/resume` Claude's exit may name another directory
 local HINT_MS = 2500
@@ -182,7 +179,7 @@ function M.open(args, prev, cwd, job)
     opts = opts, hist_n = 0, hist = {}, hist_hl = {}, live = {}, name = '', pending_sb = {}, queue = {}, last_send = 0,
     fields = {}, saved = {}, typed = {}, undos = {}, dialog_typed = '', region_key = 'prompt',
     waiting = {}, shadow = '', claude_cur = 0, lkl = 0, dirty_edit = false, args = args,
-    sent = {}, extra_rows = opts.fullscreen and FULLSCREEN_ROWS or 0, cwd = cwd or vim.fn.getcwd(),
+    sent = {}, extra_rows = opts.fullscreen and opts.fullscreen_rows or 0, cwd = cwd or vim.fn.getcwd(),
   }, Session)
   -- A known session id lets `:BL /reload!` reopen the same conversation.
   if job then

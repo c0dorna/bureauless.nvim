@@ -223,6 +223,7 @@ Scrolled up, the conversation stays put while an answer streams in, and the prom
 
 - `full_history` (`true`): keep the whole conversation in the buffer. With `false` Claude runs fullscreen and the buffer only mirrors its screen.
 - `fullscreen` (`false`): run Claude's fullscreen renderer, which `/buddy` needs, and still keep the whole conversation in the buffer. Claude gets a screen taller than the window, the blank rows between its conversation and its prompt box are left out, and the rows that leave the top of its view go to the history. A conversation resumed in this mode comes back as far as that taller screen reaches.
+- `fullscreen_rows` (`1000`): how many rows taller than the window that screen is. Taller brings back more of a resumed conversation and keeps more of what one redraw scrolls past, at some cost per redraw.
 
 ### Motions stay in their window
 
@@ -346,6 +347,7 @@ require('bureauless').setup({
   cmd = { 'claude' },
   full_history = true,   -- keep the whole conversation in the buffer
   fullscreen = false,    -- Claude's fullscreen renderer (/buddy), the whole conversation still kept
+  fullscreen_rows = 1000, -- rows its screen gets beyond the window's
   split = true,          -- the conversation and the prompt box as two windows
   editor = true,         -- open files for $EDITOR in a split of this Neovim
   close_on_exit = true,  -- close the buffer after /exit

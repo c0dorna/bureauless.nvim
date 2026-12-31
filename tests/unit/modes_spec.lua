@@ -419,6 +419,11 @@ return {
     local sent = e.sent()
     t.ok(sent:find('x', 1, true) and sent:find('<Esc>', 1, true), sent)
   end),
+  ['fullscreen_rows sets how much taller than the window Claude\'s fullscreen screen is'] = with(function(t, e)
+    t.eq(40, e.lua('return S.extra_rows'))
+    t.ok(vim.wait(2000, function() return e.lua('return S.vt.rows - vim.api.nvim_win_get_height(0)') >= 40 end, 20),
+      e.lua('return S.vt.rows'))
+  end, { fullscreen = true, fullscreen_rows = 40 }),
   ['Claude\'s editing keys in the prompt'] = with(function(t, e)
     local function line() return e.lua('return table.concat(S:region_lines(), "\\n")') end
     e.keys('ifirst word then others<C-a><C-Right>1')
