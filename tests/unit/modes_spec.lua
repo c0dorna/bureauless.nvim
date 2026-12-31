@@ -420,6 +420,8 @@ return {
     t.eq('first1 word then \nthird.', line())
     e.keys('<C-e><Down><C-e><M-Del>')
     t.eq('first1 word then \nthird.', line())
+    e.keys('<Up><C-a><C-Del>') -- as <M-d>
+    t.eq(' word then \nthird.', line())
     t.eq('i', e.mode())
   end),
   ['closing ends Claude and goes back to the buffer from before'] = with(function(t, e)

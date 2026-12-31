@@ -89,7 +89,7 @@ There are only Neovim's own modes: normal mode moves around, insert mode talks t
 | insert | `<M-Del>` | Delete to the end of the line; at the end of a line, join the next one to it |
 | insert | `<C-a>` `<C-e>` | Go to the start or end of the line |
 | insert | `<C-Left>` `<C-Right>` | Move by word as Claude does, forward to the end of the word. Also with Alt, and `<M-b>` `<M-f>` |
-| insert | `<M-BS>` `<M-d>` | Delete back to the start of the word, or on to its end |
+| insert | `<M-BS>` `<M-d>` `<C-Del>` | Delete back to the start of the word, or on to its end |
 | insert | `<Tab>` | Passed to Claude (completion) |
 | insert | `<C-_>` `<C-S-->` | Undo the last edit of the prompt |
 | insert | `<C-s>` | Put the draft aside; on an empty prompt, bring it back |
@@ -365,7 +365,7 @@ require('bureauless').setup({
       ['<C-a>'] = 'line_start', ['<C-e>'] = 'line_end',
       ['<C-Right>'] = 'word_end', ['<M-Right>'] = 'word_end', ['<M-f>'] = 'word_end',
       ['<C-Left>'] = 'word_start', ['<M-Left>'] = 'word_start', ['<M-b>'] = 'word_start',
-      ['<M-BS>'] = 'delete_word_start', ['<M-d>'] = 'delete_word_end',
+      ['<M-BS>'] = 'delete_word_start', ['<M-d>'] = 'delete_word_end', ['<C-Del>'] = 'delete_word_end',
     },
     conversation_top = '\\g', conversation_bottom = '\\G',
     interrupt = '<C-c>',

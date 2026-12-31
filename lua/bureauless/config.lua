@@ -66,6 +66,7 @@ M.defaults = {
       ['<M-b>'] = 'word_start',
       ['<M-BS>'] = 'delete_word_start',
       ['<M-d>'] = 'delete_word_end',
+      ['<C-Del>'] = 'delete_word_end',
     },
     --- Normal mode: first and last line of the conversation (`gg` and `G` stay in the prompt box).
     conversation_top = '\\g',

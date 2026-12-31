@@ -148,7 +148,7 @@ Insert mode ~
   <M-Del>               Delete to the end of the line.
   <C-a> <C-e>           Start or end of the line.
   <C-Left> <C-Right>    Move by word as Claude does.
-  <M-BS> <M-d>          Delete back to the start of the word, or to its end.
+  <M-BS> <M-d> <C-Del>  Delete back to the start of the word, or to its end.
   <Tab>                 Passed to Claude (completion).
   <C-_> <C-S-->         Undo the last edit of the prompt.
   <C-s>                 Put the draft aside, or bring it back.
