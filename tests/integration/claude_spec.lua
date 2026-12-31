@@ -950,10 +950,10 @@ return {
     t.eq(1, n, 'the question shows more than once')
     session:send('\27', true)
     t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
-    -- Claude keeps the answer in the prompt, folded into one line: the screen is short again
+    -- Claude keeps the answer in the prompt; once that is cleared, the screen is short again
+    session:send('\3', true)
+    t.eq('', wait_prompt(''))
     t.ok(vim.wait(5000, function() return session.vt.rows == rows end, 50), 'the screen stayed tall')
-    session:goto_lkl(0)
-    feed('cc<Esc>')
   end,
   ['9 letters typed in a question reach nothing'] = function(t)
     setup(t)
