@@ -953,7 +953,7 @@ return {
     -- Claude keeps the answer in the prompt; once that is cleared, the screen is short again
     session:send('\3', true)
     t.eq('', wait_prompt(''))
-    t.ok(vim.wait(5000, function() return session.vt.rows == rows end, 50), 'the screen stayed tall')
+    t.ok(vim.wait(5000, function() return session.extra_rows == 0 end, 50), 'the screen stayed tall')
   end,
   ['9 letters typed in a question reach nothing'] = function(t)
     setup(t)
