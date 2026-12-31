@@ -382,6 +382,41 @@ return {
         and h.screen():find('followed', 1, true) ~= nil
     end, 50), 'the log stayed scrolled up')
   end,
+  ['7l4b a tall prompt sent: the log follows the answer to its end'] = function(t)
+    setup(t)
+    local log = session.log_win
+    local many = {}
+    for i = 1, 60 do many[i] = 'filler line ' .. i end
+    fake.on('fill it', { { text = table.concat(many, '\n') } })
+    feed('ifill it<CR><Esc>')
+    t.ok(vim.wait(10000, function() return h.screen():find('filler line 60', 1, true) ~= nil end, 50), 'no filler')
+    local answer = {}
+    for i = 1, 40 do answer[i] = 'tall answer ' .. i end
+    fake.on('TALLPROMPT', { { text = table.concat(answer, '\n'), chunks = 20, pause = 150 } })
+    feed('iTALLPROMPT<Esc>', 100)
+    for i = 1, 30 do feed('A<C-j>prompt row ' .. i .. '<Esc>', 20) end
+    vim.wait(1000)
+    t.ok(api.nvim_win_get_height(session.box_win) > 10, 'the box did not grow')
+    feed('A<CR><Esc>', 300)
+    -- whatever moves the view meanwhile (not the user: they did not scroll), it ends at the answer
+    api.nvim_win_call(log, function() vim.fn.winrestview({ topline = 1, lnum = 1 }) end)
+    session.log_seen = 1
+    t.ok(vim.wait(10000, function() return h.screen():find('tall answer 40', 1, true) ~= nil end, 50), 'no answer')
+    vim.wait(800)
+    local bot, top = vim.fn.getwininfo(log)[1].botline, session.box_top
+    local last = api.nvim_buf_get_lines(session.buf, top - 1, top, false)[1]
+    t.ok(bot >= top - 1, ('the log stopped short of the end: shows to %d, box at %d'):format(bot, top))
+    t.ok(vim.iter(api.nvim_buf_get_lines(session.buf, bot - 6, bot, false)):any(function(l)
+      return l:find('tall answer', 1, true) ~= nil
+    end), 'the log does not show the answer: ' .. tostring(last))
+    -- the user scrolling it up stops that until the next prompt
+    fake.on('MOREPLEASE', { { text = table.concat(answer, '\n'), chunks = 10, pause = 300 } })
+    feed('iMOREPLEASE<CR><Esc>', 600)
+    api.nvim_win_call(log, function() vim.fn.winrestview({ topline = 1, lnum = 1 }) end)
+    api.nvim_exec_autocmds('WinScrolled', {})
+    vim.wait(4000)
+    t.eq(1, vim.fn.getwininfo(log)[1].topline, 'the log was pulled down while the user read above')
+  end,
   ['7l4c a tall prompt sent and cancelled comes back with no blank rows under it'] = function(t)
     setup(t)
     fake.on('CANCELTALL', { { text = 'too late', pause = 5000 } })

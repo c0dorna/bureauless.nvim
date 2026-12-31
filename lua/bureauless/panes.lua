@@ -381,7 +381,7 @@ end
 function M.layout(s, top, first)
   if not M.active(s) then return end
   local n = api.nvim_buf_line_count(s.buf)
-  local follow = s.follow or not s.box_top or vim.fn.getwininfo(s.log_win)[1].botline >= s.box_top
+  local follow = s.follow or s.chase or not s.box_top or vim.fn.line('w$', s.log_win) >= s.box_top
   s.follow = nil
   top = math.min(top or s.box_top or n - 1, n - 1)
   s.box_top = top
@@ -400,11 +400,10 @@ function M.layout(s, top, first)
   end
   s.box_fits = need <= box_h
   M.pin(s)
-  local info = vim.fn.getwininfo(s.log_win)[1]
   if top == 0 then
     set_top(s.log_win, 1)
     s.follow = follow -- nothing above the box for a moment (Claude drawing all again): keeps following
-  elseif follow or info.botline > top then
+  elseif follow or vim.fn.line('w$', s.log_win) > top then
     set_top(s.log_win, top_for(s.log_win, top))
     -- with its cursor at the end too, a resize (which keeps the cursor in view) keeps it there
     if follow and api.nvim_get_current_win() ~= s.log_win then api.nvim_win_set_cursor(s.log_win, { top, 0 }) end
@@ -414,6 +413,7 @@ function M.layout(s, top, first)
   if api.nvim_win_get_cursor(s.box_win)[1] <= top then
     api.nvim_win_set_cursor(s.box_win, { math.min(first or top + 2, n), 0 })
   end
+  s.log_seen = vim.fn.line('w0', s.log_win)
   mark(s)
 end
 
@@ -429,9 +429,10 @@ function M.pin(s)
     local last = top_for(s.box_win, api.nvim_buf_line_count(s.buf))
     if box_top > last then set_top(s.box_win, math.max(last, s.box_top + 1)) end
   end
-  if vim.fn.getwininfo(s.log_win)[1].botline > s.box_top and s.box_top > 0 then
+  if vim.fn.line('w$', s.log_win) > s.box_top and s.box_top > 0 then
     set_top(s.log_win, top_for(s.log_win, s.box_top))
   end
+  s.log_seen = vim.fn.line('w0', s.log_win) -- where it was left, to tell the user's scrolling
 end
 
 --- Back to the box's window alone, for closing.

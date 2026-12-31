@@ -1215,7 +1215,7 @@ function Session:flush()
 
   -- the same for the conversation's window, measured before lines above its view are rewritten
   -- (history taken back after the screen grew), which moves the view to the first of them
-  if panes.active(self) and self.box_top and vim.fn.getwininfo(self.log_win)[1].botline >= self.box_top then
+  if panes.active(self) and self.box_top and vim.fn.line('w$', self.log_win) >= self.box_top then
     self.follow = true
   end
 
@@ -1813,7 +1813,7 @@ end
 function Session:say(text)
   text = text:gsub('%c', ' ')
   if text:find('^/') then self.command_at = uv.now() else self.prompted = true end
-  self.follow = true
+  self.follow, self.chase = true, true
   self:send(text)
   self:send('\r', true)
 end
@@ -2227,6 +2227,10 @@ function Session:attach()
   end
   api.nvim_create_autocmd('WinScrolled', {
     group = self.augroup, callback = function()
+      -- the user scrolled the conversation up: it stops following what comes after a prompt
+      if self.chase and self.log_seen and panes.active(self) and vim.fn.line('w0', self.log_win) < self.log_seen then
+        self.chase = nil
+      end
       pin()
       -- and again once Neovim has handled the keys already waiting: it tells a scroll from
       -- where the windows were before this undid it, so the next turn of the wheel, landing
@@ -2525,7 +2529,9 @@ function Session:submit()
   local before = rel and lines[rel + 1]:sub(1, col) or ''
   if self.shadow:find('^/') then self.command_at = uv.now() end -- may open a dialog
   if self.shadow:find('%S') and not self.shadow:find('^/') then self.prompted = true end
-  self.follow = true -- the conversation shows the answer, however far up it was scrolled
+  -- the conversation shows the answer, however far up it was scrolled, and keeps following it
+  -- till the user scrolls it
+  self.follow, self.chase = true, true
   self:send('\r', true)
   -- Enter can also pick a completion (/command, @file) or, after a backslash, break the
   -- line. Then the new text is read from the screen.
