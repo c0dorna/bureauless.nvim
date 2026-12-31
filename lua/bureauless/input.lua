@@ -94,6 +94,8 @@ end
 --- cursor, it starts on the first row and is `cut`
 --- @return { first: integer, last: integer, cut: true? }? 0-based inclusive content rows
 function M.find_region(rows, cursor_row, cols, tall)
+  -- in a framed panel's own input (the side chat /btw opens): never the prompt
+  if (rows[cursor_row + 1] or ''):find('^│') then return nil end
   local top, bottom
   for r = cursor_row - 1, 0, -1 do
     local row = rows[r + 1] or ''
@@ -119,7 +121,8 @@ local function dialog_top(rows, cols)
   while t > 1 and not rule(t) do t = t - 1 end
   if t > 1 and t < b - 1 and rows[t + 1]:find('^❯') and not rows[t + 1]:find('^❯%s*%d+%.') then last = t - 1 end
   for r = last, 1, -1 do
-    if is_rule(rows[r], cols) or is_title_rule(rows[r], cols) then
+    -- a framed panel's top border is one too
+    if is_rule(rows[r], cols) or is_title_rule(rows[r], cols) or rows[r]:find('^╭─') then
       if below then return r, below end
     elseif rows[r]:find('%S') then
       below = r

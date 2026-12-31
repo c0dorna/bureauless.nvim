@@ -3,7 +3,7 @@
 -- only a Neovim with a user interface stays in insert mode between keys.
 local root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h')
 
--- Keys P, N, L, H, X, Y, S, Q, R, V, W, T, U, G, J and K come from the test and change the screen; they are not recorded.
+-- Keys P, N, L, H, X, Y, S, Q, R, V, W, T, U, E, G, J and K come from the test and change the screen; they are not recorded.
 local SCRIPT = [[
 stty raw -echo
 rule=$(printf '─%.0s' $(seq 80))
@@ -20,6 +20,7 @@ while IFS= read -rsn1 k; do
     Q) options 'Ask  Color   Pets\r\n Color?' ;; R) options 'Ask  Color ✔  Pets\r\n Pets?' ;;
     V) options 'Bash command\r\n ls' ;; W) options 'Bash command\r\n rm (all) 2' ;;
     T) panel "chat\r\n$rule\r\n  Settings  Usage  Stats" ;; U) panel 'tall page' ;;
+    E) draw "chat\r\n\r\n╭$(printf '─%.0s' $(seq 76))╮\r\n│ ❯ what is 2+2?\r\n│\r\n│ ● 1: Four\r\n│ $(printf '─%.0s' $(seq 70))\r\n│ ❯ Ask a side question ⏎\r\n│   esc to go back · ctrl+x x to close\r\n╰$(printf '─%.0s' $(seq 76))╯\r\n\r\n$rule\r\n❯ \r\n$rule\r\n  footer\033[8;5H\033[?25h" ;;
     K) exit 0 ;;
     J) printf '\033]52;c;%s\007' "$(printf 'copied\r\n\033[31mtext\t!' | base64)" ;;
     G) draw "chat\r\n❯ /background\r\n· Moving to the background…\r\nbackgrounded · 5792b7c5\r\n  claude attach 5792b7c5    open in this terminal\r\n  claude stop 5792b7c5      stop this session\r\n"; exit 0 ;;
@@ -405,6 +406,18 @@ return {
       vim.wait(2000, function() return S.guard ~= nil end, 5)]])
     e.keys('1')
     t.eq('', e.sent())
+  end),
+  ['a side chat in a frame (/btw) is a dialog: shown in the box, keys go to Claude'] = with(function(t, e)
+    e.screen('E')
+    t.ok(vim.wait(2000, function() return e.lua('return S.dialog == true and S.region == nil') end, 20),
+      vim.inspect(e.lua('return { S.dialog, S.region }')))
+    local lines = e.lua('return vim.api.nvim_buf_get_lines(S.buf, 0, -1, false)')
+    t.ok(vim.iter(lines):any(function(l) return l:find('Four', 1, true) ~= nil end), table.concat(lines, '\n'))
+    t.ok(e.lua([[return vim.api.nvim_buf_get_lines(S.buf, S.box_top, S.box_top + 1, false)[1] ]]):find('^╭') ~= nil,
+      'the box does not start at the frame')
+    e.keys('ix', 0) e.keys('<C-c>')
+    local sent = e.sent()
+    t.ok(sent:find('x', 1, true) and sent:find('<Esc>', 1, true), sent)
   end),
   ['Claude\'s editing keys in the prompt'] = with(function(t, e)
     local function line() return e.lua('return table.concat(S:region_lines(), "\\n")') end

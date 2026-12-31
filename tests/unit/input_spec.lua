@@ -271,4 +271,19 @@ return {
     t.eq(1, input.dialog_rule({ 'x', R, '  Resume session', '  ❯ 1. one' }, 20), 'a border goes first')
     t.eq(nil, input.dialog_rule({ 'x', '  y' }, 20))
   end,
+  ['a framed side chat (/btw with its own input) is a dialog, not the prompt'] = function(t)
+    local W = 40
+    local function framed(text) return '│ ' .. text .. (' '):rep(W - 3 - vim.fn.strdisplaywidth(text)) .. '│' end
+    local R = ('─'):rep(W)
+    local rows = { ' banner', '', '', '', '╭' .. ('─'):rep(W - 2) .. '╮', framed('❯ what is 2+2?'), framed(''),
+      framed('● 1: Four'), framed(('─'):rep(W - 4)), framed('❯ Ask a side question ⏎'),
+      framed('  esc to go back · ctrl+x x to close'), '╰' .. ('─'):rep(W - 2) .. '╯', '', R, '❯ ', R,
+      '  ⏵⏵ auto mode on' }
+    -- Claude's cursor is in the side chat's input, inside the frame
+    t.eq(nil, input.find_region(rows, 9, W, true))
+    t.eq(4, input.dialog_rule(rows, W))
+    local id, row = input.dialog_id(rows, W)
+    t.eq(5, row)
+    t.ok(id:find('what is', 1, true), id)
+  end,
 }
