@@ -173,6 +173,19 @@ end
 function M.dialog_rule(rows, cols)
   local r = dialog_top(rows, cols)
   if r then return r - 1 end
+  -- /btw while Claude is busy: its panel sits on the prompt box Claude keeps drawn, from its
+  -- question (the prompt it answers may be long gone)
+  for i = #rows, 1, -1 do
+    if rows[i]:find('to close%s*$') then
+      local b = i + 1
+      while rows[b] and not rows[b]:find('%S') do b = b + 1 end
+      if not (rows[b] and (is_rule(rows[b], cols) or is_title_rule(rows[b], cols))) then break end
+      for j = i - 1, math.max(i - 40, 1), -1 do
+        if rows[j]:find('^%s+/btw ') then return j - 1 end
+      end
+      break
+    end
+  end
   -- a panel without a border, as /btw draws one: from the prompt it answers
   for i = #rows, 1, -1 do
     if rows[i]:find('^❯ ') then return i - 1 end

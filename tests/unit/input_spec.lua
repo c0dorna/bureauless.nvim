@@ -262,6 +262,12 @@ return {
     local R = ('─'):rep(20)
     t.eq(2, input.dialog_rule({ ' banner', '', '❯ /btw a', '', '  /btw a', '    * Answering…', '',
       '  c to copy · f to fork · esc to close' }, 20))
+    -- while Claude is busy it keeps the prompt box drawn under the panel, which then starts at its
+    -- question (the prompt it answers scrolled off, or is further up)
+    t.eq(3, input.dialog_rule({ '❯ summarize it', '  Line 1', '✻ Sautéed for 7s', '  /btw b', '    Side answer',
+      '  c to copy · f to fork · esc to close', R, '❯', R, '  ⏸ manual mode on' }, 20), 'busy')
+    t.eq(1, input.dialog_rule({ '✻ Sautéed for 7s', '  /btw b', '    Side answer', '  esc to close', '',
+      ('─'):rep(12) .. ' name ─', '❯', R }, 20), 'busy, a blank row, the prompt box titled with the session name')
     t.eq(1, input.dialog_rule({ 'x', R, '  Resume session', '  ❯ 1. one' }, 20), 'a border goes first')
     t.eq(nil, input.dialog_rule({ 'x', '  y' }, 20))
   end,

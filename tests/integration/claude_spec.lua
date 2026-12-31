@@ -1259,6 +1259,25 @@ return {
     h.close_dialog()
     t.eq('', wait_prompt(''))
   end,
+  ['9c3 /btw while Claude answers: its panel shows in the box, the conversation above it'] = function(t)
+    setup(t)
+    local slow = {}
+    for i = 1, 30 do slow[i] = 'slow line ' .. i end
+    fake.on('answer slowly', { { chunks = 60, pause = 150, text = table.concat(slow, '\n') } })
+    fake.on('quick side', { { text = 'the quick side answer' } })
+    feed('ianswer slowly<CR><Esc>')
+    t.ok(h.shows('slow line 3', 10000), h.screen())
+    feed('i/btw quick side<CR><Esc>')
+    t.ok(h.shows('the quick side answer', 10000), h.screen())
+    t.ok(vim.wait(3000, function()
+      local top = vim.fn.getwininfo(session.box_win)[1].topline
+      return (api.nvim_buf_get_lines(session.buf, top - 1, top, false)[1] or ''):find('/btw quick side', 1, true) ~= nil
+    end, 50), 'the box does not start at the panel: '
+      .. table.concat(api.nvim_buf_get_lines(session.buf, vim.fn.getwininfo(session.box_win)[1].topline - 1, -1, false), '\n'))
+    t.ok(api.nvim_win_get_height(session.log_win) > 3, 'the conversation was squeezed')
+    h.close_dialog()
+    t.ok(h.shows('slow line 30', 20000), h.screen())
+  end,
   ['9d files for $EDITOR open in a split'] = function(t)
     setup(t)
     local win = api.nvim_get_current_win()
