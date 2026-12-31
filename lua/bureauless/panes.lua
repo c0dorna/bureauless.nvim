@@ -115,6 +115,17 @@ api.nvim_set_decoration_provider(ns, {
   on_win = function(_, win, buf, top)
     drawing[win] = nil
     local s = sessions[buf]
+    if s and win == s.head_win and s.head_last and M.active(s) and s.box_win == api.nvim_get_current_win() then
+      -- the head of a question over the box: framed as the box's rows it covers
+      local rows = { group = 'BureaulessFocus' }
+      for _, m in ipairs(M.frame(s, s.box_win, s.box_top, s.head_last - 1)) do
+        local row = m[1] - s.box_top
+        rows[row] = rows[row] or {}
+        table.insert(rows[row], m)
+      end
+      drawing[win] = rows
+      return true
+    end
     if not (s and not s.destroyed and M.active(s) and win == api.nvim_get_current_win()) then return false end
     if win ~= s.log_win and win ~= s.box_win then return false end
     local last = win == s.box_win and api.nvim_buf_line_count(buf) - 1
@@ -215,6 +226,7 @@ function M.attach(s, win)
     group = group, callback = function(ev)
       local closed = tonumber(ev.match)
       if closed ~= s.box_win and closed ~= s.log_win then return end
+      M.close_head(s) -- not one more window, to the check below
       local other, quitting = closed == s.box_win and s.log_win or s.box_win, s.quitting
       s.box_win, s.log_win = other, nil
       vim.schedule(function()
@@ -231,6 +243,7 @@ function M.attach(s, win)
     group = group, callback = function()
       local cur = api.nvim_get_current_win()
       if s.splitting or cur ~= s.box_win or api.nvim_win_get_buf(cur) == s.buf then return end
+      M.close_head(s)
       local log = s.log_win
       s.box_win, s.log_win = nil, nil
       if valid(log) and api.nvim_win_get_buf(log) == s.buf and #api.nvim_tabpage_list_wins(0) > 1 then
@@ -375,11 +388,89 @@ local function top_for(win, last)
   return top
 end
 
+--- Rows lines `a` to `b` (1-based) take in `win`.
+local function rows(win, a, b)
+  return b < a and 0 or api.nvim_win_text_height(win, { start_row = a - 1, end_row = b - 1 }).all
+end
+
+function M.close_head(s)
+  if valid(s.head_win) then pcall(api.nvim_win_close, s.head_win, true) end
+  s.head_win, s.head_last = nil, nil
+end
+
+--- A question taller than the box keeps its head on the box's top rows, in a window of its own
+--- over them, while the rest scrolls under it: the question and its options while an answer is
+--- typed (only the question when those take too much room), the question alone while one is
+--- chosen. `s.keep` (the option chosen) or else the cursor stays in view below it.
+local function head(s)
+  local first, h, last = s.box_top + 1, 0, nil
+  local room = api.nvim_win_get_height(s.box_win) - 2
+  for _, l in ipairs(not s.box_fits and { s.head, s.head_min } or {}) do
+    h = rows(s.box_win, first, l)
+    if h > 0 and h <= room then last = l; break end
+  end
+  if not last then return M.close_head(s) end
+  -- a copy of those lines, with their colors: another window on the buffer would be one more
+  -- for everything that looks for the windows showing it
+  local buf = s.head_buf
+  if not (buf and api.nvim_buf_is_valid(buf)) then
+    buf = api.nvim_create_buf(false, true)
+    s.head_buf, sessions[buf] = buf, s
+  end
+  api.nvim_buf_set_lines(buf, 0, -1, false, api.nvim_buf_get_lines(s.buf, first - 1, last, false))
+  api.nvim_buf_clear_namespace(buf, -1, 0, -1)
+  for _, m in ipairs(api.nvim_buf_get_extmarks(s.buf, -1, { first - 1, 0 }, { last - 1, -1 },
+    { details = true, overlap = true })) do
+    local row, col, d = m[2] - first + 1, m[3], m[4]
+    local id = d.ns_id
+    d.ns_id, d.invalid = nil, nil
+    if row < 0 then row, col = 0, 0 end
+    if d.end_row then d.end_row, d.strict = d.end_row - first + 1, false end
+    pcall(api.nvim_buf_set_extmark, buf, id, row, col, d)
+  end
+  local cfg = { relative = 'win', win = s.box_win, row = 0, col = 0, width = api.nvim_win_get_width(s.box_win),
+    height = h, focusable = false, style = 'minimal', zindex = 10 }
+  if valid(s.head_win) then
+    api.nvim_win_set_config(s.head_win, cfg)
+  else
+    cfg.noautocmd = true
+    s.head_win = api.nvim_open_win(buf, false, cfg)
+    local wo = vim.wo[s.head_win][0]
+    wo.wrap, wo.fillchars = true, 'eob: '
+    local hl = vim.wo[s.box_win].winhighlight
+    wo.winhighlight = 'NormalFloat:Normal' .. (hl ~= '' and ',' .. hl or '')
+  end
+  s.head_last = last
+  -- what is worked on stays in view under it
+  local box = s.box_win
+  local cur, keep = api.nvim_win_get_cursor(box), s.keep
+  if not (keep and keep[1] and keep[2]) then
+    -- the cursor, in what is typed: one line wrapped on many rows, so by rows
+    local row = vim.fn.screenpos(box, cur[1], cur[2] + 1).row - api.nvim_win_get_position(box)[1] - 1
+    if row >= 0 and row < h then
+      vim.wo[box].smoothscroll = true
+      api.nvim_win_call(box, function() vim.cmd('normal! ' .. (h - row) .. '\25') end)
+    end
+    return
+  end
+  cur = cur[1]
+  local top = vim.fn.line('w0', box)
+  if rows(box, top, keep[1] - 1) < h or rows(box, top, keep[2]) > api.nvim_win_get_height(box) then
+    top = math.max(top_for(box, keep[2]), first)
+    if rows(box, top, keep[1] - 1) < h then -- taller than the rows left: from its start
+      top = keep[1]
+      while top > first and rows(box, top, keep[1] - 1) < h do top = top - 1 end
+    end
+    if cur < top or cur > keep[2] then api.nvim_win_set_cursor(box, { keep[1], 0 }) end
+    set_top(box, top)
+  end
+end
+
 --- After a redraw: the box shows from `top` (0-based line) to the end, as tall as it needs
 --- (scrolling within that when it cannot fit); the log never shows the box's lines, and keeps
 --- following the end if it showed it. `first`: the box's first line the cursor may be on.
 function M.layout(s, top, first)
-  if not M.active(s) then return end
+  if not M.active(s) then return M.close_head(s) end
   local n = api.nvim_buf_line_count(s.buf)
   local follow = s.follow or s.chase or not s.box_top or vim.fn.line('w$', s.log_win) >= s.box_top
   s.follow = nil
@@ -400,6 +491,7 @@ function M.layout(s, top, first)
   end
   s.box_fits = need <= box_h
   M.pin(s)
+  head(s)
   if top == 0 then
     set_top(s.log_win, 1)
     s.follow = follow -- nothing above the box for a moment (Claude drawing all again): keeps following
@@ -437,6 +529,7 @@ end
 
 --- Back to the box's window alone, for closing.
 function M.detach(s)
+  M.close_head(s)
   if valid(s.log_win) and #api.nvim_tabpage_list_wins(0) > 1 then
     local log = s.log_win
     s.log_win = nil

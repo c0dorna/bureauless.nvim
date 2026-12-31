@@ -645,6 +645,8 @@ function Session:destroy(keep)
     if self.chan and not self.exited then pcall(vim.fn.jobstop, self.chan) end
   end
   if self.vt then self.vt:close() end
+  panes.close_head(self)
+  if self.head_buf then pcall(api.nvim_buf_delete, self.head_buf, { force = true }) end
   pcall(api.nvim_del_augroup_by_id, self.augroup)
   M.by_buf[self.buf] = nil
 end
@@ -1364,6 +1366,7 @@ function Session:flush()
     -- the box starts at the prompt box's top border (its first line when the border scrolled
     -- off a tall prompt), or else the dialog's
     local rule = reg and not reg.field and math.max(reg.first - 1, 0) or input.dialog_rule(texts, vt.cols)
+    self:question_head(texts, live_row, rule, reg)
     panes.layout(self, rule and live_row[rule] and h + live_row[rule], self.region and self.region.start + 1)
   end
   if inserting and self.region and not self.dialog_insert and not self:cursor_in_region(win) then
@@ -1704,6 +1707,36 @@ function Session:pick_key(bytes)
   -- would edit the text in an editor inside Claude
   local chord = #bytes == 1 and bytes < ' ' or bytes:find('^\27%a$')
   if chord and bytes ~= '\7' and not self:question() then return bytes end
+end
+
+--- What of a question stays on top of the box when it does not fit (1-based buffer lines, for
+--- panes.layout): `head`, its last line while an answer is typed (the question and every
+--- option), `head_min`, the question's last (what stays when all that takes too much room),
+--- and `keep`, the option chosen, which stays in view under it.
+function Session:question_head(texts, live_row, rule, reg)
+  self.head, self.head_min, self.keep = nil, nil, nil
+  if not (rule and self.dialog ~= nil and self:question()) then return end
+  local h = self.hist_n
+  local function line(r) return live_row[r] and h + live_row[r] + 1 end
+  local opt, sel
+  for r = rule + 1, #texts - 1 do
+    local text = texts[r + 1]
+    if not opt and (text:find('^%s*%d+%.%s') or text:find('^%s*❯%s*%d+%.%s')) then opt = r end
+    if text:find('^%s*❯%s*%d+%.%s') then sel = r; break end
+  end
+  if not opt or opt <= rule + 1 then return end
+  self.head_min = line(opt - 1)
+  self.head = reg and reg.field and reg.first > opt and line(reg.first - 1) or self.head_min
+  if sel and not (reg and reg.field) then
+    local head = (texts[sel + 1]:gsub('^%s*❯', ' ', 1)):match('^%s*%d+%.%s')
+    local num = head:match('%d+')
+    local first, last = input.option_rows(texts, num, #head, sel)
+    if first then self.keep = { line(first), line(last) } end
+    -- a text option chosen, with what was typed in it: the options above it stay too
+    local id = input.dialog_id(texts, self.vt.cols)
+    local fields = id and self.fields[dialog_name(id)]
+    if fields and fields[num] and sel > opt then self.head = line(sel - 1) end
+  end
 end
 
 --- Whether the dialog is one of Claude's questions to the user.

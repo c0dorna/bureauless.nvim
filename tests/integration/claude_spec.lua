@@ -1024,6 +1024,80 @@ return {
     t.eq('', wait_prompt(''))
     t.ok(vim.wait(5000, function() return session.extra_rows == 0 end, 50), 'the screen stayed tall')
   end,
+  ['9 a question taller than the box keeps its question in view, and the option chosen or typed'] = function(t)
+    setup(t)
+    local many = {}
+    for i = 1, 60 do many[i] = 'filler line ' .. i end
+    fake.on('fill more', { { text = table.concat(many, '\n') } })
+    feed('ifill more<CR><Esc>')
+    t.ok(h.shows('filler line 60', 10000), 'no filler')
+    local box = session.box_win
+    --- Whether the box shows line `l` (1-based), above or below the question's head kept on top.
+    local function shown(l)
+      local head = session.head_win and api.nvim_win_is_valid(session.head_win) and session.head_win
+      local covered = head and api.nvim_win_get_height(head) or 0
+      if head and l > session.box_top and l <= session.box_top + covered and l <= (session.head_last or 0) then
+        return true
+      end
+      local w0, w9 = vim.fn.line('w0', box), vim.fn.line('w$', box)
+      return l >= w0 and l <= w9 and (l == w0 and 0 or api.nvim_win_text_height(box, { start_row = w0 - 1,
+        end_row = l - 2 }).all) >= covered
+    end
+    local function line_of(text)
+      for i, l in ipairs(api.nvim_buf_get_lines(session.buf, session.box_top, -1, false)) do
+        if l:find(text, 1, true) then return session.box_top + i end
+      end
+    end
+    local function visible(text) local l = line_of(text); return l ~= nil and shown(l) end
+    local long = {}
+    for i = 1, 4 do -- the most a question takes
+      long[i] = { label = 'Long ' .. i, description = ('Option %d goes on and on, so that it wraps. '):format(i):rep(8) }
+    end
+    fake.on('ask tall', { { tool = 'AskUserQuestion', input = { questions = { {
+      question = 'Which of these long options fits?', header = 'Tall', multiSelect = false, options = long } } } } })
+    feed('iask tall<CR><Esc>')
+    t.ok(vim.wait(20000, function() return session.selected ~= nil end, 50), 'no question appeared')
+    vim.wait(500)
+    t.ok(not session.box_fits, 'the question fits the box: nothing to test')
+    for i = 2, 4 do
+      feed('i<Down><Esc>', 500)
+      t.ok(visible('Which of these long options fits?'), 'the question left the box at option ' .. i)
+      local first = line_of(i .. '. Long ' .. i)
+      t.ok(first and shown(first) and shown(first + 4), 'option ' .. i .. ' is not all in view')
+    end
+    session:send('\27', true)
+    t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
+    session:send('\3', true)
+    t.eq('', wait_prompt(''))
+    local short = {}
+    for i = 1, 3 do short[i] = { label = 'Short ' .. i, description = 'One row ' .. i } end
+    fake.on('ask typed', { { tool = 'AskUserQuestion', input = { questions = { {
+      question = 'Which short option fits?', header = 'Short', multiSelect = false, options = short } } } } })
+    feed('iask typed<CR><Esc>')
+    t.ok(vim.wait(20000, function() return session.selected ~= nil end, 50), 'no question appeared')
+    vim.wait(500)
+    feed('i<Down><Down><Down><Esc>')
+    t.ok(vim.wait(2000, function() return session.region and session.region.field end, 50), 'no field')
+    feed('A' .. ('typed words '):rep(150) .. '<Esc>', 3000)
+    t.ok(not session.box_fits, 'the answer fits the box: nothing to test')
+    t.ok(visible('Which short option fits?'), 'the question left the box while typing')
+    for i = 1, 3 do t.ok(visible(i .. '. Short ' .. i), 'option ' .. i .. ' left the box while typing') end
+    -- what is typed is one line wrapped on many rows: the cursor's row, below the head
+    local cur = api.nvim_win_get_cursor(box)
+    local row = vim.fn.screenpos(box, cur[1], cur[2] + 1).row - api.nvim_win_get_position(box)[1] - 1
+    t.ok(row >= api.nvim_win_get_height(session.head_win) and row < api.nvim_win_get_height(box),
+      'the cursor is out of view, on row ' .. row)
+    feed('0', 300) -- its start, under the head unless the box scrolls
+    cur = api.nvim_win_get_cursor(box)
+    row = vim.fn.screenpos(box, cur[1], cur[2] + 1).row - api.nvim_win_get_position(box)[1] - 1
+    t.ok(row >= api.nvim_win_get_height(session.head_win) and row < api.nvim_win_get_height(box),
+      'the cursor at the start is out of view, on row ' .. row)
+    session:send('\27', true)
+    t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
+    session:send('\3', true)
+    t.eq('', wait_prompt(''))
+    t.ok(not (session.head_win and api.nvim_win_is_valid(session.head_win)), 'the head stays after the question')
+  end,
   ['9 letters typed in a question reach nothing'] = function(t)
     setup(t)
     fake.on('ask again', { { tool = 'AskUserQuestion', input = { questions = { { question = 'Favourite fruit?',
