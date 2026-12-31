@@ -972,6 +972,8 @@ return {
     t.ok(not (session.region and session.region.field), 'a letter went to the free text option')
     t.ok(not h.screen():find('mango', 1, true), h.screen())
     t.ok(not h.screen():find('Nvim', 1, true) or h.screen():find('edit in Nvim', 1, true), 'ctrl+g opened an editor')
+    t.eq(true, session.maximized, 'ctrl+g is the box maximizing, here too')
+    feed('i<C-g><Esc>') -- back, for the tests after
     session:send('\27', true)
     t.ok(vim.wait(5000, function() return session.region and not session.region.field end, 50), 'no prompt after')
     t.eq('', wait_prompt(''))
