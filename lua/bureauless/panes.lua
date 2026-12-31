@@ -391,7 +391,10 @@ function M.layout(s, top, first)
   -- takes a row at least, so a long one is never measured)
   local log_need = top >= total and total
     or top > 0 and api.nvim_win_text_height(s.log_win, { start_row = 0, end_row = top - 1 }).all or 1
-  local box_h = s.maximized and total - 2 or math.max(1, math.min(need, total - 1 - MIN_LOG), total - 1 - log_need)
+  -- at most half, scrolling within, so the conversation stays readable however much is typed;
+  -- a panel the user opened takes what it needs
+  local most = s.own and total - 1 - MIN_LOG or math.max(math.floor((total - 1) / 2), 1)
+  local box_h = s.maximized and total - 2 or math.max(1, math.min(need, most), total - 1 - log_need)
   if api.nvim_win_get_height(s.box_win) ~= box_h then
     api.nvim_win_set_height(s.box_win, box_h)
   end

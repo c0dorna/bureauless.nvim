@@ -3,7 +3,7 @@
 -- only a Neovim with a user interface stays in insert mode between keys.
 local root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h')
 
--- Keys P, N, L, X, Y, S, Q, R, V, W, T, U, G, J and K come from the test and change the screen; they are not recorded.
+-- Keys P, N, L, H, X, Y, S, Q, R, V, W, T, U, G, J and K come from the test and change the screen; they are not recorded.
 local SCRIPT = [[
 stty raw -echo
 rule=$(printf '─%.0s' $(seq 80))
@@ -16,7 +16,7 @@ busy() { draw "chat\r\n$rule\r\n❯ \r\n$rule\r\n  mode · esc to interrupt\033[
 case " $0 $* " in *' --resume '*) options 'Resume?' ;; *' trust '*) options 'Trust this folder?' ;; *) prompt ;; esac # as `claude --resume`, or a first start in a folder
 while IFS= read -rsn1 k; do
   case $k in
-    P) prompt ;; N) busy ;; L) printf 'line %s\r\n' $(seq 60); printf '%b' "$rule\r\n❯ \r\n$rule\r\n  footer\033[2A\033[3G" ;; X) options 'First?' ;; Y) options 'Second?' ;; S) search ;;
+    P) prompt ;; N) busy ;; H) options "Tall?$(printf '\\r\\n  more %s' $(seq 10))" ;; L) printf 'line %s\r\n' $(seq 60); printf '%b' "$rule\r\n❯ \r\n$rule\r\n  footer\033[2A\033[3G" ;; X) options 'First?' ;; Y) options 'Second?' ;; S) search ;;
     Q) options 'Ask  Color   Pets\r\n Color?' ;; R) options 'Ask  Color ✔  Pets\r\n Pets?' ;;
     V) options 'Bash command\r\n ls' ;; W) options 'Bash command\r\n rm (all) 2' ;;
     T) panel "chat\r\n$rule\r\n  Settings  Usage  Stats" ;; U) panel 'tall page' ;;
@@ -270,6 +270,13 @@ return {
     ]])
     vim.wait(300)
     t.eq(e.lua('return S.box_top'), e.lua('return vim.fn.getwininfo(S.log_win)[1].botline'))
+  end),
+  ['a tall dialog takes half the session at most, the conversation the rest'] = with(function(t, e)
+    e.screen('L') -- a conversation longer than the window
+    e.screen('H')
+    t.ok(vim.wait(2000, function() return e.lua('return S.box_fits == false') end, 50), 'the dialog fits')
+    local total = e.lua('return require("bureauless.panes").height(S)')
+    t.eq(math.floor((total - 1) / 2), e.lua('return vim.api.nvim_win_get_height(S.box_win)'))
   end),
   ['<C-g> gives the prompt box the whole window, and gives it back'] = with(function(t, e)
     local function heights() return e.lua('return { vim.api.nvim_win_get_height(S.box_win), '

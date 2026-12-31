@@ -167,7 +167,7 @@ Wherever the cursor is in the conversation, a type key (`a` `A` `i` `I` `o` `O`)
 
 ### Two windows on one buffer
 
-The conversation above, the prompt box (or a dialog) below, always in view. `<C-w>k` and `<C-w>j`, or any motion past the border, move between them; coming from another window always lands on the prompt. The focused one gets a frame: cyan around the prompt box (`BureaulessFocus`), yellow around the conversation (`BureaulessFocusLog`). `:q` in either closes both. Splitting either divides the whole session, a split that opens a file (`:vsplit file`) too, and another buffer opened in the prompt box's window (`:enew`, `:b`) takes the place of both.
+The conversation above, the prompt box (or a dialog) below, always in view. The prompt box takes at most half the session and scrolls within that, so a long prompt or answer leaves the conversation readable; a panel you open (`/resume`, `/config`) takes what it needs. `<C-w>k` and `<C-w>j`, or any motion past the border, move between them; coming from another window always lands on the prompt. The focused one gets a frame: cyan around the prompt box (`BureaulessFocus`), yellow around the conversation (`BureaulessFocusLog`). `:q` in either closes both. Splitting either divides the whole session, a split that opens a file (`:vsplit file`) too, and another buffer opened in the prompt box's window (`:enew`, `:b`) takes the place of both.
 
 ![Moving between the prompt box and the conversation, with their frames](https://raw.githubusercontent.com/c0dorna/bureauless.nvim/assets/f-panes.gif)
 
