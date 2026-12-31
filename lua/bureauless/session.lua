@@ -1610,6 +1610,8 @@ function Session:pick_key(bytes)
   if self.park and self.finding then return self:field_motion(self.finding .. bytes) end
   if bytes == 'j' or bytes == 'k' then return bytes == 'j' and KEY_DOWN or KEY_UP end
   if self.park then
+    -- on the free text option Claude types a digit into it instead of picking: neither happens
+    if bytes:find('^%d$') then return end
     if bytes == '\r' then return self:unpark() end
     if type_key then return self:retype(bytes) end
     if FIND_KEYS:find(bytes, 1, true) and #bytes == 1 then self.finding = bytes; return end

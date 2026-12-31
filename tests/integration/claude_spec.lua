@@ -998,7 +998,8 @@ return {
     feed('ik<Esc>')
     t.ok(selects('1'), 'k did not move up')
     -- on the free text option j and k still move, until a second has passed; <C-c> stops typing
-    feed('ijj' .. wait(400) .. snap .. wait(1000) .. snap .. 'abc' .. wait(500) .. '<C-c>' .. wait(400) .. snap
+    -- and a digit does nothing, though Claude would type it into the option
+    feed('ijj' .. wait(400) .. snap .. '5' .. wait(1000) .. snap .. 'abc' .. wait(500) .. '<C-c>' .. wait(400) .. snap
       .. wait(1300) .. snap .. '<Esc>' .. wait(300) .. snap)
     t.eq({ { typing = false, mode = 'i' }, { typing = true, mode = 'i' }, { typing = false, mode = 'i' },
       { typing = false, mode = 'i' }, { typing = true, mode = 'n' } }, snaps())
@@ -1006,8 +1007,8 @@ return {
     -- from normal mode on the field, typing starts at once; leaving it, k and j still move
     feed('Ad' .. wait(300) .. snap .. '<Esc>' .. wait(400) .. 'k' .. wait(400) .. snap)
     t.ok(selects('2'), 'k did not leave the field')
-    -- a letter on the field does nothing; a type key starts typing where it stopped, as <CR> does
-    feed('ij' .. wait(400) .. snap .. 'x' .. wait(400) .. snap .. 'I' .. wait(400) .. snap .. 'x' .. wait(500)
+    -- a letter or a digit on the field does nothing; a type key starts typing where it stopped, as <CR> does
+    feed('ij' .. wait(400) .. snap .. 'x7' .. wait(400) .. snap .. 'I' .. wait(400) .. snap .. 'x' .. wait(500)
       .. '<Esc>' .. wait(400) .. '<CR>' .. wait(400) .. snap)
     t.eq({ { typing = true, mode = 'i' }, { typing = false, mode = 'i' }, { typing = false, mode = 'i' },
       { typing = false, mode = 'i' }, { typing = true, mode = 'i' }, { typing = true, mode = 'i' } }, snaps())
