@@ -113,6 +113,47 @@ end
 
 local hide_cursor, airline -- defined further down
 
+-- Claude's processes, by channel: where their output goes. Outside the modules, so a reload
+-- finds them and the new code takes over a running Claude. Output that comes while nobody
+-- takes it waits in `queue`.
+local jobs = _G._bureauless_jobs or {}
+_G._bureauless_jobs = jobs
+
+--- Escape sequences that draw `screen` (from `handover()`) on an emulator of the same size.
+local function redraw(screen)
+  local out = { '\27[0m\27[H\27[2J' }
+  local function color(c, base, bright, ext, sgr)
+    if type(c) == 'number' then
+      sgr[#sgr + 1] = tostring(c < 8 and base + c or bright + c - 8)
+    elseif type(c) == 'string' then
+      sgr[#sgr + 1] = ('%d;2;%d;%d;%d'):format(ext, tonumber(c:sub(2, 3), 16), tonumber(c:sub(4, 5), 16),
+        tonumber(c:sub(6, 7), 16))
+    end
+  end
+  for r, row in ipairs(screen.rows) do
+    out[#out + 1] = ('\27[%d;1H'):format(r)
+    for _, run in ipairs(row.runs) do
+      local a, sgr = run[3], { '0' }
+      color(a.fg, 30, 90, 38, sgr)
+      color(a.bg, 40, 100, 48, sgr)
+      for key, code in pairs({ bold = 1, dim = 2, italic = 3, underline = 4, reverse = 7, strikethrough = 9 }) do
+        if a[key] then sgr[#sgr + 1] = tostring(code) end
+      end
+      out[#out + 1] = '\27[' .. table.concat(sgr, ';') .. 'm'
+      if a.url then out[#out + 1] = '\27]8;;' .. a.url .. '\27\\' end
+      out[#out + 1] = row.text:sub(run[1] + 1, run[2])
+      if a.url then out[#out + 1] = '\27]8;;\27\\' end
+    end
+    -- text after the last run has no attributes
+    local last = row.runs[#row.runs]
+    out[#out + 1] = '\27[0m' .. row.text:sub((last and last[2] or 0) + 1)
+  end
+  out[#out + 1] = ('\27[0m\27[%d;%dH'):format(screen.cursor[1] + 1, screen.cursor[2] + 1)
+  out[#out + 1] = screen.cursor_visible and '\27[?25h' or '\27[?25l'
+  if screen.title then out[#out + 1] = '\27]0;' .. screen.title .. '\7' end
+  return table.concat(out)
+end
+
 local function termcodes(s) return api.nvim_replace_termcodes(s, true, false, true) end
 
 local function uuid()
@@ -125,7 +166,8 @@ end
 
 --- @param prev integer? buffer to go back to when the session is closed (default: the one shown now)
 --- @param cwd string? directory Claude runs in (default: Neovim's)
-function M.open(args, prev, cwd)
+--- @param job table? a running Claude to take over, from `Session:handover()`, instead of starting one
+function M.open(args, prev, cwd, job)
   local err = vterm.check()
   if err then
     vim.notify('bureauless: ' .. err, vim.log.levels.ERROR)
@@ -139,8 +181,11 @@ function M.open(args, prev, cwd)
     waiting = {}, shadow = '', claude_cur = 0, lkl = 0, dirty_edit = false, args = args,
     sent = {}, extra_rows = 0, cwd = cwd or vim.fn.getcwd(),
   }, Session)
-  -- A known session id lets `:BL /reload` reopen the same conversation.
-  if vim.iter(args):any(function(a) return SESSION_FLAGS[a:match('^[^=]*')] end) then
+  -- A known session id lets `:BL /reload!` reopen the same conversation.
+  if job then
+    self.args, self.session_id, self.prompted, self.ready = job.args, job.session_id, job.prompted, job.ready
+    self.extra_rows, self.shadow = job.extra_rows or 0, job.shadow or ''
+  elseif vim.iter(args):any(function(a) return SESSION_FLAGS[a:match('^[^=]*')] end) then
     self.prompted = true -- an earlier conversation: a prompt from the command line starts a new one
   else
     self.session_id = uuid()
@@ -205,18 +250,45 @@ function M.open(args, prev, cwd)
   -- terminal is this plugin.
   if not opts.env.TMUX then env.TMUX = '' end
   if opts.full_history then env.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = '1' end
-  local cmd = vim.list_extend(vim.deepcopy(opts.cmd), args)
-  local ok, chan = pcall(vim.fn.jobstart, cmd, {
-    pty = true, width = cols, height = rows, env = env, cwd = self.cwd,
-    on_stdout = function(_, data)
-      if self.destroyed then return end
-      self:feed(table.concat(data, '\n'))
-    end,
-    on_exit = function(_, code) vim.schedule(function() self:on_exit(code) end) end,
-  })
-  if not ok or chan <= 0 then
-    vim.notify('bureauless: failed to start ' .. table.concat(cmd, ' '), vim.log.levels.ERROR)
-    return
+  local to = function(data) if not self.destroyed then self:feed(data) end end
+  local exit = function(code) vim.schedule(function() self:on_exit(code) end) end
+  local chan = job and job.chan
+  if chan then
+    local j = jobs[chan]
+    -- the screen and the history as they were, then what Claude wrote meanwhile
+    self.hist, self.hist_hl, self.hist_n, self.hist_damaged = job.hist, job.hist_hl, #job.hist, true
+    if job.screen.rows[1] and #job.screen.rows == rows and self.vt.cols == cols then
+      self.vt:write(redraw(job.screen))
+    end
+    j.to, j.exit = to, exit
+    for _, data in ipairs(j.queue) do to(data) end
+    j.queue = {}
+    if j.code then exit(j.code) end
+    pcall(vim.fn.jobresize, chan, cols, rows) -- the window may have changed meanwhile
+    vim.schedule(function() if not self.destroyed then self:flush() end end)
+  else
+    local cmd = vim.list_extend(vim.deepcopy(opts.cmd), args)
+    local ok
+    ok, chan = pcall(vim.fn.jobstart, cmd, {
+      pty = true, width = cols, height = rows, env = env, cwd = self.cwd,
+      on_stdout = function(c, data)
+        local j = jobs[c]
+        if not j then return end
+        data = table.concat(data, '\n')
+        if j.to then j.to(data) else j.queue[#j.queue + 1] = data end
+      end,
+      on_exit = function(c, code)
+        local j = jobs[c]
+        if not j then return end
+        j.code = code
+        if j.exit then j.exit(code) end
+      end,
+    })
+    if not ok or chan <= 0 then
+      vim.notify('bureauless: failed to start ' .. table.concat(cmd, ' '), vim.log.levels.ERROR)
+      return
+    end
+    jobs[chan] = { to = to, exit = exit, queue = {} }
   end
   self.chan = chan
   -- The pid of the Claude process this buffer shows, for other tools. Not `terminal_job_pid`,
@@ -461,19 +533,42 @@ function Session:draft()
   return (self.saved.prompt or {})[1] or ''
 end
 
+--- What a session started by other code needs to take over this one's running Claude, or nil
+--- when it cannot (Claude has exited, or was started before Claude's output could be handed on).
+--- Its screen goes along, as Claude never draws what it printed before again, and the history.
+function Session:handover()
+  local j = self.chan and jobs[self.chan]
+  if self.exited or not j or j.code then return end
+  pcall(self.apply_history, self) -- lines that scrolled off since the last redraw
+  local rows = {}
+  for r = 0, self.vt.rows - 1 do rows[r + 1] = self.vt:row(r) end
+  return { chan = self.chan, args = self.args, session_id = self.session_id, prompted = self.prompted,
+    ready = self.ready, extra_rows = self.extra_rows, hist = self.hist, hist_hl = self.hist_hl,
+    shadow = self.shadow,
+    screen = { rows = rows, cursor = { self.vt:cursor() }, cursor_visible = self.vt.cursor_visible,
+      title = self.vt.title } }
+end
+
 --- Starts a session in the window of an old one, which goes first so the new one can take
---- its name. `t`: { buf, win, args, prev, cwd, draft }; the draft is typed into its prompt.
+--- its name. `t`: { buf, win, args, prev, cwd, draft, job }; the draft is typed into its prompt,
+--- and `job`, from `Session:handover()`, is a running Claude the new one takes over.
 function M.reopen(t)
   local old = M.by_buf[t.buf]
   if old then old:destroy() end
-  if not (t.win and api.nvim_win_is_valid(t.win)) then return pcall(api.nvim_buf_delete, t.buf, { force = true }) end
+  if not (t.win and api.nvim_win_is_valid(t.win)) then
+    if t.job then -- nobody takes it over
+      jobs[t.job.chan] = nil
+      pcall(vim.fn.jobstop, t.job.chan)
+    end
+    return pcall(api.nvim_buf_delete, t.buf, { force = true })
+  end
   api.nvim_win_call(t.win, function()
     local tmp = api.nvim_create_buf(false, true)
     vim.bo[tmp].bufhidden = 'wipe'
     api.nvim_win_set_buf(t.win, tmp)
     pcall(api.nvim_buf_delete, t.buf, { force = true })
-    local new = M.open(t.args, t.prev, t.cwd)
-    if new and (t.draft or '') ~= '' then new.restore = t.draft end
+    local new = M.open(t.args, t.prev, t.cwd, t.job)
+    if new and not t.job and (t.draft or '') ~= '' then new.restore = t.draft end
   end)
 end
 
@@ -532,11 +627,18 @@ function Session:close()
   end
 end
 
-function Session:destroy()
+--- @param keep boolean? leave Claude running, its output waiting for whoever takes it over
+function Session:destroy(keep)
   if self.destroyed then return end
   self.destroyed = true
   hide_cursor(false)
-  if self.chan and not self.exited then pcall(vim.fn.jobstop, self.chan) end
+  local j = self.chan and jobs[self.chan]
+  if keep and j then
+    j.to, j.exit = nil, nil
+  else
+    if self.chan then jobs[self.chan] = nil end
+    if self.chan and not self.exited then pcall(vim.fn.jobstop, self.chan) end
+  end
   if self.vt then self.vt:close() end
   pcall(api.nvim_del_augroup_by_id, self.augroup)
   M.by_buf[self.buf] = nil

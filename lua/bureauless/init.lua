@@ -19,16 +19,19 @@ function M.close(buf)
   s:close()
 end
 
---- Reloads the plugin's Lua code and restarts every open session on the code just
---- loaded, in the same window and on the same conversation (`claude --resume`).
---- Meant for working on the plugin itself.
-function M.reload()
+--- Reloads the plugin's Lua code and moves every open session onto the code just loaded,
+--- in the same window. Claude keeps running, and its screen and the history go along; with
+--- `restart`, it is restarted on the same conversation (`claude --resume`) instead,
+--- with the prompt typed so far. Meant for working on the plugin itself.
+--- @param restart boolean?
+function M.reload(restart)
   local opts = require('bureauless.config').options
   local todo = {}
   for buf, s in pairs(require('bureauless.session').by_buf) do
+    local job = not restart and s.handover and s:handover() or nil
     todo[#todo + 1] = { buf = buf, win = s:win(), args = s:resume_args(), prev = s.prev, cwd = s.cwd,
-      draft = s:draft() }
-    s:destroy()
+      draft = s:draft(), job = job }
+    s:destroy(job ~= nil)
   end
   for name in pairs(package.loaded) do
     if name:find('^bureauless') then package.loaded[name] = nil end

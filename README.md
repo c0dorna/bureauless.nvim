@@ -326,7 +326,7 @@ Closing the window (`:q`) only hides the buffer, and Claude keeps running: `:b B
 - `/close` (`/exit`): end the session.
 - `/attach <id>`: bring back a session that went to the background.
 - `/health`: `:checkhealth bureauless` (Neovim version, the terminal library, `claude`, tmux settings).
-- `/debug`, `/reload`: see [Reporting a bug](#reporting-a-bug) and [Working on the plugin](#working-on-the-plugin).
+- `/debug`, `/reload`, `/reload!`: see [Reporting a bug](#reporting-a-bug) and [Working on the plugin](#working-on-the-plugin).
 
 Anything else is a prompt: `:BL fix the tests` sends it to the session shown in the tab while that session has had only commands so far, and otherwise starts a new session with it. Any other `/word` is one of Claude's commands, sent the same way (`:BL /init`); one that Claude does not know is an error. Leading `-` words are `claude` flags and start a new session, with a prompt after `--`: `:BL --model haiku -- fix the tests`. `:help bureauless` has the reference.
 
@@ -409,9 +409,9 @@ Each session buffer has `vim.b.bureauless_job_pid`, the pid of the `claude` proc
 
 ## Working on the plugin
 
-`:BL /reload` reloads the plugin's Lua code and restarts every open session on it, in the same window, on the same conversation (`claude --resume`) and with the prompt typed so far. A reply in progress is cut off.
+`:BL /reload` reloads the plugin's Lua code and moves every open session onto it, in the same window. Claude keeps running, so a reply in progress goes on, and the screen, the conversation and the prompt typed so far stay as they were. `:BL /reload!` restarts Claude as well, on the same conversation (`claude --resume`) and with the prompt typed so far; a reply in progress is cut off. A session started before updating the plugin is restarted on its first reload either way.
 
-![A half typed prompt, :BL /reload, and the same conversation back with typing going on](https://raw.githubusercontent.com/c0dorna/bureauless.nvim/assets/dev-reload.gif)
+![A half typed prompt, :BL /reload, and the same session going on with typing](https://raw.githubusercontent.com/c0dorna/bureauless.nvim/assets/dev-reload.gif)
 
 The recordings in this README are made by `.github/record/run.sh` from a real Neovim and Claude Code, answered by the test suite's stand-in API, and published with `.github/record/publish.sh`.
 

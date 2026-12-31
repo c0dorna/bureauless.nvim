@@ -33,6 +33,7 @@ local COMMANDS = {
   end,
   ['/attach'] = function(rest) open({ 'attach', rest }) end,
   ['/reload'] = function() require('bureauless').reload() end,
+  ['/reload!'] = function() require('bureauless').reload(true) end,
   ['/health'] = function() vim.cmd.checkhealth('bureauless') end,
   ['/debug'] = function() require('bureauless').debug() end,
 }
@@ -92,6 +93,7 @@ end
 for _, name in ipairs({ 'BL', 'Bureauless' }) do
   vim.api.nvim_create_user_command(name, run, {
     nargs = '*', complete = complete,
-    desc = 'Claude Code: /close /exit /resume /continue /attach /reload /health /debug, claude flags, or a prompt',
+    desc = 'Claude Code: /close /exit /resume /continue /attach /reload /reload! /health /debug, claude flags, '
+      .. 'or a prompt',
   })
 end

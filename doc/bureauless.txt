@@ -74,9 +74,14 @@ no text prompt yet, and otherwise for a new session in the current window.
 
 :BL /attach {id}        Bring a session sent away by `/background` back.
 
-:BL /reload             Reload the plugin's Lua code and restart every open
-                        session on it, in the same window and on the same
-                        conversation. A reply in progress is cut off.
+:BL /reload             Reload the plugin's Lua code and move every open
+                        session onto it, in the same window. Claude keeps
+                        running: a reply in progress goes on.
+
+:BL /reload!            Reload the plugin's Lua code and restart every open
+                        session on it, in the same window, on the same
+                        conversation and with the prompt typed so far. A
+                        reply in progress is cut off.
 
 :BL /health             Same as `:checkhealth bureauless`.
 

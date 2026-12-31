@@ -90,8 +90,8 @@ return {
     local titles = vim.fn.getcompletion('BL /resume ', 'cmdline')
     vim.env.CLAUDE_CONFIG_DIR = config
     teardown()
-    t.eq({ '/attach', '/close', '/continue', '/debug', '/exit', '/health', '/r', '/reload', '/resume' }, names)
-    t.eq({ '/reload', '/resume' }, some)
+    t.eq({ '/attach', '/close', '/continue', '/debug', '/exit', '/health', '/r', '/reload', '/reload!', '/resume' }, names)
+    t.eq({ '/reload', '/reload!', '/resume' }, some)
     t.eq({}, titles)
   end,
 }
