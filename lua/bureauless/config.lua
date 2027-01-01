@@ -12,8 +12,9 @@ M.defaults = {
   --- rows that leave its top are kept as history. Overrides `full_history`.
   fullscreen = false,
   --- Rows Claude's fullscreen view gets beyond the window's. Its conversation is drawn only where
-  --- it shows, so this is how far a resumed conversation comes back, and how much one redraw
-  --- can scroll past and still be kept. Taller costs more per redraw.
+  --- it shows, so this is how much of a resumed conversation shows at once (the rest is filled
+  --- in while Claude is idle), and how much one redraw can scroll past and still be kept.
+  --- Taller costs more per redraw.
   fullscreen_rows = 1000,
   --- Open files that Claude hands to $EDITOR (/memory, /keybindings) in a split of this
   --- Neovim. Closing the split goes back to Claude. `false` leaves $EDITOR alone.

@@ -22,6 +22,7 @@ local input = require('bureauless.input')
 local keys = require('bureauless.keys')
 local highlight = require('bureauless.highlight')
 local panes = require('bureauless.panes')
+local rewind = require('bureauless.rewind')
 
 local api, uv = vim.api, vim.uv
 local bit = require('bit')
@@ -1206,6 +1207,8 @@ function Session:flush()
   -- `/resume` in a conversation, with one from another directory picked: Claude stays
   if self.picker_at and not self.exited and self:follow_move() then return end
   local reg = self:locate(texts, crow, ccol)
+  -- paging back through a resumed conversation (fullscreen): those frames are not shown
+  if (self.rewind or self.settling) and rewind.frame(self, rows, texts, reg) then return end
   self:catch_scroll(rows, texts, reg)
   self:park_field(reg)
   local parked = self.park and reg
@@ -1405,6 +1408,24 @@ function Session:flush()
   self.rendering = false
 end
 
+--- Puts `lines` (screen rows) before the whole history: the start of a conversation that was
+--- not on the screen.
+function Session:prepend_history(lines)
+  local k, texts, packed = #lines, {}, {}
+  for i, l in ipairs(lines) do texts[i], packed[i] = l.text, pack(l.runs) end
+  vim.bo[self.buf].modifiable = true
+  api.nvim_buf_set_lines(self.buf, 0, 0, false, texts)
+  for i = 1, k do self:paint_packed(i - 1, packed[i]) end
+  for i = 1, self.hist_n do texts[k + i], packed[k + i] = self.hist[i], self.hist_hl[i] end
+  self.hist, self.hist_hl, self.hist_n = texts, packed, self.hist_n + k
+  if self.region then self.region.start = self.region.start + k end
+  if self.box_top then self.box_top = self.box_top + k end
+  if self.sent_hist then self.sent_hist = self.sent_hist + k end
+  self.grown, self.shrunk = nil, nil
+  self:update_modifiable()
+  self:schedule_flush()
+end
+
 --- Brings the conversation history in the buffer up to date: puts it back after an edit
 --- reached it, then adds the lines that scrolled off (or, after a clear, the reprint).
 function Session:apply_history()
@@ -1564,6 +1585,11 @@ end
 
 --- The prompt box shows for the first time: a new session is for typing at once.
 function Session:started()
+  if self.opts.fullscreen and vim.iter(self.args):any(function(a)
+    return a == '--resume' or a == '-r' or a == '--continue' or a == '-c'
+  end) then
+    rewind.start(self)
+  end
   if self.restore then -- the prompt the session this one replaces had
     local draft = self.restore
     self.restore = nil

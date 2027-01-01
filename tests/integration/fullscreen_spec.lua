@@ -17,7 +17,55 @@ local function once(t, pat, keys, what)
   for _, k in ipairs(keys) do t.eq(1, c[k], what .. ': ' .. k) end
 end
 
+--- Reloads, restarting Claude on the same conversation, and waits for the new session.
+local function restart(t, s)
+  local win = api.nvim_get_current_win()
+  require('bureauless').reload(true)
+  local new
+  t.ok(vim.wait(20000, function()
+    new = require('bureauless').get(api.nvim_win_get_buf(win))
+    return new and new ~= s and new.region ~= nil
+  end, 100), 'no session after the reload')
+  h.session = new
+  return new
+end
+
 return {
+  ['a conversation resumed in fullscreen comes back whole, filled in while Claude is idle'] = function(t)
+    vim.cmd('silent! only')
+    -- a screen only a little taller than the window: most of the conversation is off it
+    local s = h.start(t, nil, nil, { fullscreen = true, fullscreen_rows = 5 })
+    t.ok(vim.wait(5000, function() return s.vt.altscreen end, 50), 'not fullscreen')
+    local lines, keys = {}, {}
+    for i = 1, 150 do lines[i], keys[i] = ('resumed row %d of an answer'):format(i), ('resumed row %d '):format(i) end
+    h.fake.on('resume me', { { chunks = 30, pause = 20, text = table.concat(lines, '\n') } })
+    h.feed('iresume me<CR><Esc>')
+    t.ok(h.shows('resumed row 150 of', 30000), 'no answer:' .. h.screen())
+    vim.wait(1500)
+    local new = restart(t, s)
+    t.ok(vim.wait(30000, function() return counts('(resumed row %d+ )of')['resumed row 1 '] == 1 end, 100),
+      'the start of the conversation did not come back')
+    vim.wait(1000)
+    once(t, '(resumed row %d+ )of an answer', keys, 'resumed')
+    once(t, '^❯ (resume me)', { 'resume me' }, 'resumed')
+    -- typed while it fills in: it gives way, and goes on after
+    new = restart(t, new)
+    t.ok(vim.wait(10000, function() return new.rewind and new.rewind.waiting end, 20), 'no walk after the restart')
+    h.feed('ityped meanwhile<Esc>', 0)
+    t.eq('typed meanwhile', h.wait_prompt('typed meanwhile'), 'what was typed')
+    t.ok(vim.wait(30000, function() return new.rewind == nil end, 100), 'it did not go on')
+    vim.wait(1000)
+    once(t, '(resumed row %d+ )of an answer', keys, 'typed meanwhile')
+    new:goto_lkl(0)
+    h.feed('dd')
+    t.eq('', h.wait_prompt(''))
+    -- back at the end, and still answering
+    h.fake.on('after it', { { text = 'Answered after' } })
+    h.feed('iafter it<CR><Esc>')
+    t.ok(h.shows('Answered after', 20000), h.screen())
+    once(t, '(resumed row %d+ )of an answer', keys, 'after a new answer')
+    t.ok(new.rewind == nil, 'still walking')
+  end,
   ['fullscreen keeps every line once, through answers longer than its screen, a resize and a dialog'] = function(t)
     vim.cmd('silent! only')
     local s = h.start(t, nil, nil, { fullscreen = true })

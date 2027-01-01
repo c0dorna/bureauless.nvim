@@ -222,8 +222,8 @@ Scrolled up, the conversation stays put while an answer streams in, and the prom
 ![Scrolling up while an answer streams; the view stays, G follows again](https://raw.githubusercontent.com/c0dorna/bureauless.nvim/assets/f-scroll.gif)
 
 - `full_history` (`true`): keep the whole conversation in the buffer. With `false` Claude runs fullscreen and the buffer only mirrors its screen.
-- `fullscreen` (`false`): run Claude's fullscreen renderer, which `/buddy` needs, and still keep the whole conversation in the buffer. Claude gets a screen taller than the window, the blank rows between its conversation and its prompt box are left out, and the rows that leave the top of its view go to the history. A conversation resumed in this mode comes back as far as that taller screen reaches.
-- `fullscreen_rows` (`1000`): how many rows taller than the window that screen is. Taller brings back more of a resumed conversation and keeps more of what one redraw scrolls past, at some cost per redraw.
+- `fullscreen` (`false`): run Claude's fullscreen renderer, which `/buddy` needs, and still keep the whole conversation in the buffer. Claude gets a screen taller than the window, the blank rows between its conversation and its prompt box are left out, and the rows that leave the top of its view go to the history. A conversation resumed in this mode shows at first as far as that taller screen reaches; the rest is filled in at its start in the background, a page at a time while Claude is idle and nothing is typed (Claude's view pages back through it, unseen).
+- `fullscreen_rows` (`1000`): how many rows taller than the window that screen is. Taller shows more of a resumed conversation at once and keeps more of what one redraw scrolls past, at some cost per redraw.
 
 ### Motions stay in their window
 
